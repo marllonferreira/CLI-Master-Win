@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     CLI Driver Backup - Ferramenta unificada (Modo Local e Remoto via Git) com Interface Gráfica Nativa.
 
@@ -231,13 +231,13 @@ function Get-BackupDriversFromFolder {
         param([string]$Dir)
         $infoFile = Join-Path -Path $Dir -ChildPath "info-backup.txt"
         if (-not (Test-Path -LiteralPath $infoFile)) { return $false }
-        $infoContent = Get-Content -LiteralPath $infoFile -Raw -ErrorAction SilentlyContinue
+        $infoContent = if (Test-Path -LiteralPath $infoFile) { [System.IO.File]::ReadAllText($infoFile, [System.Text.Encoding]::UTF8) } else { "" }
         return ($infoContent -match [regex]::Escape($script:ToolName))
     }
 
     $resolvedFolder = $FolderPath
     if (-not (& $testValidBackup -Dir $resolvedFolder)) {
-        $subDirs = Get-ChildItem -LiteralPath $FolderPath -Directory -ErrorAction SilentlyContinue
+        $subDirs = Get-ChildItem -LiteralPath $FolderPath -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer }
         $validSubs = @()
         foreach ($sd in $subDirs) {
             if (& $testValidBackup -Dir $sd.FullName) {
@@ -814,7 +814,7 @@ function Get-OptimizationProfiles {
             return @()
         }
 
-        $files = @(Get-ChildItem -LiteralPath $scriptsDir -Filter "*.ps1" -File -ErrorAction SilentlyContinue | Sort-Object Name)
+        $files = @(Get-ChildItem -LiteralPath $scriptsDir -Filter "*.ps1" -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer } | Sort-Object Name)
         foreach ($file in $files) {
             try {
                 $content = [System.IO.File]::ReadAllText($file.FullName, [System.Text.Encoding]::UTF8)
@@ -908,8 +908,9 @@ function New-OptimizationScriptFile {
     [void]$sb.AppendLine("")
 
     if (-not [string]::IsNullOrWhiteSpace($ProfileContent)) {
+        $cleanProfile = [regex]::Replace($ProfileContent, '[^\x00-\x7F]', '')
         [void]$sb.AppendLine("Write-Host '-- Executando perfil: $safeTitle' -ForegroundColor Magenta")
-        [void]$sb.AppendLine($ProfileContent)
+        [void]$sb.AppendLine($cleanProfile)
         [void]$sb.AppendLine("")
     }
 
@@ -1097,9 +1098,14 @@ function Show-DebloatAppsModal {
 }
 
 function Get-InterfaceTweaksCatalog {
-    return @(
+    $curBuild = 0
+    try { $curBuild = [int](Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -Name "CurrentBuildNumber" -ErrorAction Stop).CurrentBuildNumber } catch {}
+    $isWin11 = ($curBuild -ge 22000)
+
+    $list = @(
         [PSCustomObject]@{
             Id                      = "darkmode"
+            Win11Only               = $false
             Name                    = "Modo Escuro (Apps e Sistema)"
             Description             = "Alterna entre o tema escuro e o tema claro para aplicativos e barra de tarefas."
             ActiveLabel             = "Escuro"
@@ -1125,6 +1131,7 @@ function Get-InterfaceTweaksCatalog {
         },
         [PSCustomObject]@{
             Id                      = "classicmenu"
+Win11Only               = $true
             Name                    = "Menu de Contexto Cl$([char]0x00E1)ssico (Windows 10)"
             Description             = "No Windows 11, alterna entre o menu completo cl$([char]0x00E1)ssico e o menu moderno reduzido."
             ActiveLabel             = "Cl$([char]0x00E1)ssico (Win10)"
@@ -1190,6 +1197,7 @@ function Get-InterfaceTweaksCatalog {
         },
         [PSCustomObject]@{
             Id                      = "endtask"
+Win11Only               = $true
             Name                    = "Bot$([char]0x00E3)o 'Finalizar Tarefa' na Barra"
             Description             = "Adiciona 'Finalizar Tarefa' ao clicar com o bot$([char]0x00E3)o direito em apps na barra de tarefas."
             ActiveLabel             = "Ativo"
@@ -1236,6 +1244,7 @@ function Get-InterfaceTweaksCatalog {
         },
         [PSCustomObject]@{
             Id                      = "taskbarleft"
+Win11Only               = $true
             Name                    = "Barra de Tarefas $([char]0x00E0) Esquerda (Win11)"
             Description             = "Alinha os $([char]0x00ED)cones da barra de tarefas $([char]0x00E0) esquerda (estilo Windows 10) ou ao centro."
             ActiveLabel             = "Esquerda"
@@ -1259,6 +1268,7 @@ function Get-InterfaceTweaksCatalog {
         },
         [PSCustomObject]@{
             Id                      = "recentapps"
+Win11Only               = $true
             Name                    = "Ocultar Apps Recentes no Iniciar"
             Description             = "Remove a se$([char]0x00E7)$([char]0x00E3)o 'Adicionados recentemente' no Menu Iniciar."
             ActiveLabel             = "Ocultos"
@@ -1282,6 +1292,7 @@ function Get-InterfaceTweaksCatalog {
         },
         [PSCustomObject]@{
             Id                      = "settingshome"
+Win11Only               = $true
             Name                    = "Ocultar P$([char]0x00E1)gina Inicial das Configura$([char]0x00E7)$([char]0x00F5)es"
             Description             = "Remove a aba 'In$([char]0x00ED)cio' (com recomenda$([char]0x00E7)$([char]0x00F5)es) das Configura$([char]0x00E7)$([char]0x00F5)es do Windows 11."
             ActiveLabel             = "Oculta"
@@ -1304,33 +1315,119 @@ function Get-InterfaceTweaksCatalog {
             }
         },
         [PSCustomObject]@{
-            Id                      = "homegallery"
-            Name                    = "Remover In$([char]0x00ED)cio e Galeria do Explorer"
-            Description             = "Oculta In$([char]0x00ED)cio e Galeria do painel esquerdo e abre direto em 'Este Computador'."
-            ActiveLabel             = "Removidos"
-            DefaultLabel            = "Padr$([char]0x00E3)o"
-            EnableText              = "Remover"
-            DisableText             = "Restaurar"
-            RequiresExplorerRestart = $true
+            Id                      = "desktopicons"
+            Win11Only               = $false
+            Name                    = "$([char]0x00CD)cones na $([char]0x00C1)rea de Trabalho (Este Computador e Usu$([char]0x00E1)rio)"
+            Description             = "Exibe ou oculta os $([char]0x00ED)cones cl$([char]0x00E1)ssicos 'Este Computador' e 'Pasta do Usu$([char]0x00E1)rio' na $([char]0x00C1)rea de Trabalho."
+            ActiveLabel             = "Vis$([char]0x00ED)veis"
+            DefaultLabel            = "Ocultos"
+            EnableText              = "Exibir"
+            DisableText             = "Ocultar"
+            RequiresExplorerRestart = $false
             TestScript              = {
                 try {
-                    $v1 = (Get-ItemProperty -Path "Registry::HKEY_CURRENT_USER\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}" -Name "System.IsPinnedToNameSpaceTree" -ErrorAction Stop).'System.IsPinnedToNameSpaceTree'
-                    return ($v1 -eq 0)
+                    $vPc = (Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" -Name "{20D04FE0-3AEA-1069-A2D8-08002B30309D}" -ErrorAction Stop).'{20D04FE0-3AEA-1069-A2D8-08002B30309D}'
+                    return ($vPc -eq 0)
                 }
                 catch { return $false }
             }
             EnableScript            = {
-                reg add "HKCU\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}" /v "System.IsPinnedToNameSpaceTree" /t REG_DWORD /d 0 /f | Out-Null
-                reg add "HKCU\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}" /v "System.IsPinnedToNameSpaceTree" /t REG_DWORD /d 0 /f | Out-Null
-                reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v "LaunchTo" /t REG_DWORD /d 1 /f | Out-Null
+                reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" /v "{20D04FE0-3AEA-1069-A2D8-08002B30309D}" /t REG_DWORD /d 0 /f | Out-Null
+                reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" /v "{59031a47-3f72-44a7-89c5-5595fe6b30ee}" /t REG_DWORD /d 0 /f | Out-Null
+                rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True 2>$null | Out-Null
             }
             DisableScript           = {
-                reg add "HKCU\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}" /v "System.IsPinnedToNameSpaceTree" /t REG_DWORD /d 1 /f | Out-Null
-                reg add "HKCU\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}" /v "System.IsPinnedToNameSpaceTree" /t REG_DWORD /d 1 /f | Out-Null
+                reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" /v "{20D04FE0-3AEA-1069-A2D8-08002B30309D}" /t REG_DWORD /d 1 /f | Out-Null
+                reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" /v "{59031a47-3f72-44a7-89c5-5595fe6b30ee}" /t REG_DWORD /d 1 /f | Out-Null
+                rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True 2>$null | Out-Null
+            }
+        },
+        [PSCustomObject]@{
+            Id                      = "hidesearch"
+            Win11Only               = $false
+            Name                    = "Ocultar Pesquisa na Barra de Tarefas"
+            Description             = "Oculta a caixa ou $([char]0x00ED)cone de pesquisa na barra de tarefas para liberar espa$([char]0x00E7)o."
+            ActiveLabel             = "Oculta"
+            DefaultLabel            = "Vis$([char]0x00ED)vel"
+            EnableText              = "Ocultar"
+            DisableText             = "Mostrar"
+            RequiresExplorerRestart = $false
+            TestScript              = {
+                try {
+                    $v = (Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" -Name "SearchboxTaskbarMode" -ErrorAction Stop).SearchboxTaskbarMode
+                    return ($v -eq 0)
+                }
+                catch { return $false }
+            }
+            EnableScript            = {
+                reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Search" /v "SearchboxTaskbarMode" /t REG_DWORD /d 0 /f | Out-Null
+            }
+            DisableScript           = {
+                reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Search" /v "SearchboxTaskbarMode" /t REG_DWORD /d 1 /f | Out-Null
+            }
+        },
+        [PSCustomObject]@{
+            Id                      = "hidetaskview"
+            Win11Only               = $false
+            Name                    = "Ocultar Bot$([char]0x00E3)o 'Vis$([char]0x00E3)o de Tarefas' na Barra"
+            Description             = "Remove o $([char]0x00ED)cone de m$([char]0x00FA)ltiplas $([char]0x00E1)reas de trabalho da barra de tarefas."
+            ActiveLabel             = "Oculto"
+            DefaultLabel            = "Vis$([char]0x00ED)vel"
+            EnableText              = "Ocultar"
+            DisableText             = "Mostrar"
+            RequiresExplorerRestart = $false
+            TestScript              = {
+                try {
+                    $v = (Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" -Name "ShowTaskViewButton" -ErrorAction Stop).ShowTaskViewButton
+                    return ($v -eq 0)
+                }
+                catch { return $false }
+            }
+            EnableScript            = {
+                reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v "ShowTaskViewButton" /t REG_DWORD /d 0 /f | Out-Null
+            }
+            DisableScript           = {
+                reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v "ShowTaskViewButton" /t REG_DWORD /d 1 /f | Out-Null
+            }
+        },
+        [PSCustomObject]@{
+            Id                      = "homegallery"
+            Win11Only               = $false
+            Name                    = if ($isWin11) { "Remover In$([char]0x00ED)cio e Galeria do Explorer" } else { "Abrir Explorer em 'Este Computador' (Sem Recentes)" }
+            Description             = if ($isWin11) { "Oculta In$([char]0x00ED)cio e Galeria do painel esquerdo e abre direto em 'Este Computador'." } else { "Oculta arquivos e pastas recentes no Acesso R$([char]0x00E1)pido e abre direto em 'Este Computador'." }
+            ActiveLabel             = "Ativo"
+            DefaultLabel            = "Padr$([char]0x00E3)o"
+            EnableText              = "Ativar"
+            DisableText             = "Restaurar"
+            RequiresExplorerRestart = $true
+            TestScript              = {
+                try {
+                    $lt = (Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" -Name "LaunchTo" -ErrorAction Stop).LaunchTo
+                    return ($lt -eq 1)
+                }
+                catch { return $false }
+            }
+            EnableScript            = {
+                reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v "LaunchTo" /t REG_DWORD /d 1 /f | Out-Null
+                reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer" /v "ShowRecent" /t REG_DWORD /d 0 /f | Out-Null
+                reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer" /v "ShowFrequent" /t REG_DWORD /d 0 /f | Out-Null
+                reg add "HKCU\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}" /v "System.IsPinnedToNameSpaceTree" /t REG_DWORD /d 0 /f 2>$null | Out-Null
+                reg add "HKCU\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}" /v "System.IsPinnedToNameSpaceTree" /t REG_DWORD /d 0 /f 2>$null | Out-Null
+            }
+            DisableScript           = {
                 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v "LaunchTo" /t REG_DWORD /d 2 /f | Out-Null
+                reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer" /v "ShowRecent" /t REG_DWORD /d 1 /f | Out-Null
+                reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer" /v "ShowFrequent" /t REG_DWORD /d 1 /f | Out-Null
+                reg add "HKCU\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}" /v "System.IsPinnedToNameSpaceTree" /t REG_DWORD /d 1 /f 2>$null | Out-Null
+                reg add "HKCU\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}" /v "System.IsPinnedToNameSpaceTree" /t REG_DWORD /d 1 /f 2>$null | Out-Null
             }
         }
     )
+
+    if (-not $isWin11) {
+        return @($list | Where-Object { -not $_.Win11Only })
+    }
+    return @($list)
 }
 
 # ==============================================================================
@@ -1403,7 +1500,8 @@ function Get-HardwareInventory {
         $nomSpd = if ($m.Speed) { [int]$m.Speed } else { 0 }
         $cfgSpd = if ($m.ConfiguredClockSpeed) { [int]$m.ConfiguredClockSpeed } else { $nomSpd }
         $cfgVolt = if ($m.ConfiguredVoltage) { [math]::Round([double]$m.ConfiguredVoltage / 1000, 2) } else { $null }
-        $mfg = if ($m.Manufacturer) { $m.Manufacturer.Trim() } else { "Desconhecido" }
+        $rawMfg = if ($m.Manufacturer) { $m.Manufacturer.Trim() } else { "" }
+        $mfg = if ([string]::IsNullOrWhiteSpace($rawMfg) -or $rawMfg -match '^(?i)(Undefined|Unknown|To Be Filled.*|Default string|None|N/A)$') { "N$([char]0x00E3)o informado (SMBIOS)" } else { $rawMfg }
         $pn = if ($m.PartNumber) { $m.PartNumber.Trim() } else { "-" }
         $sn = if ($m.SerialNumber) { $m.SerialNumber.Trim() } else { "-" }
         $typ = Resolve-MemoryTypeName -SmbiosType ([int]$m.SMBIOSMemoryType)
@@ -1618,15 +1716,31 @@ function Get-HardwareSensorsSnapshot {
 
 
     if ($Scope -in @("All", "Disk")) {
-        try {
-            $dPerf = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'" -ErrorAction SilentlyContinue
-            if ($dPerf) {
-                $snap.DiskLoadPct = [math]::Min(100, [int]$dPerf.PercentDiskTime)
-                $snap.DiskReadMBs = [math]::Round(([double]$dPerf.DiskReadBytesPersec / 1MB), 1)
-                $snap.DiskWriteMBs = [math]::Round(([double]$dPerf.DiskWriteBytesPersec / 1MB), 1)
+        if ($null -eq $script:WinDiskLoadCounter) {
+            try {
+                $sysDriveLtr = $env:SystemDrive.TrimEnd('\')
+                $catDisk = New-Object System.Diagnostics.PerformanceCounterCategory("PhysicalDisk")
+                $instName = ($catDisk.GetInstanceNames() | Where-Object { $_ -like "*$sysDriveLtr*" } | Select-Object -First 1)
+                if (-not $instName) { $instName = "_Total" }
+                $script:WinDiskLoadCounter = New-Object System.Diagnostics.PerformanceCounter("PhysicalDisk", "% Disk Time", $instName)
+                $script:WinDiskReadCounter = New-Object System.Diagnostics.PerformanceCounter("PhysicalDisk", "Disk Read Bytes/sec", $instName)
+                $script:WinDiskWriteCounter = New-Object System.Diagnostics.PerformanceCounter("PhysicalDisk", "Disk Write Bytes/sec", $instName)
+                [void]$script:WinDiskLoadCounter.NextValue()
+                [void]$script:WinDiskReadCounter.NextValue()
+                [void]$script:WinDiskWriteCounter.NextValue()
+            }
+            catch {
+                $script:WinDiskLoadCounter = $false
             }
         }
-        catch {}
+        if ($script:WinDiskLoadCounter -and $script:WinDiskLoadCounter -ne $false) {
+            try {
+                $snap.DiskLoadPct = [math]::Min(100, [int][math]::Round($script:WinDiskLoadCounter.NextValue(), 0))
+                $snap.DiskReadMBs = [math]::Round(($script:WinDiskReadCounter.NextValue() / 1MB), 1)
+                $snap.DiskWriteMBs = [math]::Round(($script:WinDiskWriteCounter.NextValue() / 1MB), 1)
+            }
+            catch {}
+        }
     }
 
     if (-not $Engine -or -not $Engine.Available -or -not $Engine.Computer) {
@@ -1676,8 +1790,12 @@ function Get-HardwareSensorsSnapshot {
                         }
                     }
                 }
-                elseif ($sType -eq "Voltage" -and ($sName -match "Core|VID|CPU" -or $null -eq $snap.CpuVoltage)) {
-                    $snap.CpuVoltage = [math]::Round($val, 3)
+                elseif ($sType -eq "Voltage" -and ($sName -match "Core|VCore|VID|CPU" -or $null -eq $snap.CpuVoltage)) {
+                    if ($val -ge 0.4 -and $val -le 1.8) {
+                        if ($sName -match "CPU Core|VCore" -or $null -eq $snap.CpuVoltage) {
+                            $snap.CpuVoltage = [math]::Round($val, 3)
+                        }
+                    }
                 }
                 elseif ($sType -eq "Power" -and $sName -match "Package|CPU" -and $val -gt 0.1) {
                     $snap.CpuPowerW = [math]::Round($val, 1)
@@ -1702,8 +1820,15 @@ function Get-HardwareSensorsSnapshot {
                 if ($sType -eq "Clock" -and $sName -match "Core" -and $val -gt 0 -and $null -eq $snap.GpuClockMHz) { $snap.GpuClockMHz = [math]::Round($val, 0) }
                 if ($sType -eq "SmallData" -and $sName -match "D3D Dedicated Memory Used|GPU Memory Used|D3D Shared Memory Used" -and $null -eq $snap.GpuMemMB) { $snap.GpuMemMB = [math]::Round($val, 0) }
             }
+            elseif ($tName -eq "SuperIO") {
+                if ($sType -eq "Voltage" -and $sName -match "^Vcore$|^CPU VCore$" -and $null -eq $snap.CpuVoltage) {
+                    if ($val -ge 0.4 -and $val -le 1.8) {
+                        $snap.CpuVoltage = [math]::Round($val, 3)
+                    }
+                }
+            }
             elseif ($tName -eq "Storage") {
-                if ($sType -eq "Temperature" -and $sName -notmatch "Warning|Critical") {
+                if ($sType -eq "Temperature" -and $sName -notmatch "Warning|Critical|Sensor 2|#2") {
                     $snap.DiskTemps += "$($hw.Name): $([math]::Round($val, 0))$([char]0x00B0)C"
                 }
             }
@@ -1717,9 +1842,61 @@ function Get-HardwareSensorsSnapshot {
 
     foreach ($hw in $Engine.Computer.Hardware) { & $visitHw $hw }
 
+    if ($Scope -in @("All", "Disk")) {
+        $nowDt = Get-Date
+        $needSmartRefresh = ($null -eq $script:LastDiskSmartRead) -or ((($nowDt - $script:LastDiskSmartRead).TotalSeconds) -ge 15)
+        if ($needSmartRefresh) {
+            $script:LastDiskSmartRead = $nowDt
+            $smartList = @()
+            try {
+                $pDisks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue)
+                foreach ($pd in $pDisks) {
+                    try {
+                        $rc = Get-StorageReliabilityCounter -PhysicalDisk $pd -ErrorAction SilentlyContinue
+                        if ($rc -and $null -ne $rc.Temperature) {
+                            $tVal = [int]$rc.Temperature
+                            $isNvmeSuspect = ("$($pd.BusType)" -eq "NVMe" -and $tVal -ge 55)
+                            if ($tVal -gt 0 -and $tVal -lt 110 -and -not $isNvmeSuspect) {
+                                $dName = if ($pd.FriendlyName) { $pd.FriendlyName.Trim() } else { "Disco" }
+                                $smartList += "${dName}: ${tVal}$([char]0x00B0)C"
+                            }
+                        }
+                    }
+                    catch {}
+                }
+            }
+            catch {}
+            $script:CachedSmartDiskTemps = $smartList
+        }
+        foreach ($st in $script:CachedSmartDiskTemps) {
+            $dPrefix = ($st -split ':')[0].Trim()
+            $already = $false
+            foreach ($existingDt in $snap.DiskTemps) {
+                if ($existingDt -like "*$dPrefix*") { $already = $true; break }
+            }
+            if (-not $already) { $snap.DiskTemps += $st }
+        }
+    }
+
     if ($Scope -in @("All", "Cpu")) {
         if ($null -eq $snap.CpuTemp -and $cpuCoreTemps.Count -gt 0) {
             $snap.CpuTemp = [math]::Round((($cpuCoreTemps | Measure-Object -Maximum).Maximum), 1)
+        }
+        if ($null -eq $snap.CpuTemp) {
+            try {
+                $tzList = @(Get-CimInstance -Namespace "root\wmi" -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue)
+                $validTz = @()
+                foreach ($tz in $tzList) {
+                    if ($tz.CurrentTemperature) {
+                        $c = [math]::Round((([double]$tz.CurrentTemperature - 2732) / 10.0), 1)
+                        if ($c -ge 10 -and $c -le 115) { $validTz += $c }
+                    }
+                }
+                if ($validTz.Count -gt 0) {
+                    $snap.CpuTemp = ($validTz | Measure-Object -Maximum).Maximum
+                }
+            }
+            catch {}
         }
         if ($cpuClocks.Count -gt 0) {
             $snap.CpuClockMHz = [math]::Round((($cpuClocks | Measure-Object -Average).Average), 0)
@@ -2011,7 +2188,7 @@ function Show-DriverBackupGUI {
     else { ConvertTo-SafeFileName -Name $sysMeta.OSCaption }
     $safeBrand = ConvertTo-SafeFileName -Name $sysMeta.Manufacturer
     $safeModel = ConvertTo-SafeFileName -Name $sysMeta.Model
-    $drives = Get-AvailableDrives
+    $drives = @(Get-AvailableDrives)
     $driveLabels = @($drives | ForEach-Object { $_.Label })
     $defaultIdx = 0
     for ($i = 0; $i -lt $drives.Count; $i++) {
@@ -2181,8 +2358,14 @@ function Show-DriverBackupGUI {
     $getFinalPath1 = {
         $folderName = "$(& $getTag1)_${safeBrand}_${safeModel}"
         if (-not [string]::IsNullOrWhiteSpace($script:CustomPath1)) { return (Join-Path -Path $script:CustomPath1 -ChildPath $folderName) }
-        if ($cmbDrive1.SelectedIndex -ge 0 -and $drives.Count -gt 0) { return "$($drives[$cmbDrive1.SelectedIndex].DriveID)\Backup_Drivers\$folderName" }
-        return "D:\Backup_Drivers\$folderName"
+        $drvList = @($drives)
+        if ($cmbDrive1.SelectedIndex -ge 0 -and $drvList.Count -gt $cmbDrive1.SelectedIndex) {
+            return "$($drvList[$cmbDrive1.SelectedIndex].DriveID)\Backup_Drivers\$folderName"
+        }
+        if ($drvList.Count -gt 0) {
+            return "$($drvList[0].DriveID)\Backup_Drivers\$folderName"
+        }
+        return "$($env:SystemDrive)\Backup_Drivers\$folderName"
     }
     $updatePrev1 = { $lblFinalPath1.Text = "Destino final: $(& $getFinalPath1)" }
     $cmbProfile1.OnSelect({ $isC = ($cmbProfile1.SelectedIndex -eq 3); $txtCustom1.Visible = $isC; if ($isC) { $txtCustom1.Focus() }; & $updatePrev1 })
@@ -2298,9 +2481,15 @@ function Show-DriverBackupGUI {
 
             $btnStart1.Enabled = $true; $btnBrowse1.Enabled = $true
             $duration = [math]::Round(((Get-Date) - $startTime).TotalSeconds, 1)
-            $allFiles = Get-ChildItem -LiteralPath $destPath -Recurse -File -ErrorAction SilentlyContinue
-            $totalBytes = if ($allFiles) { ($allFiles | Measure-Object -Property Length -Sum).Sum } else { 0 }
-            $totalMB = [math]::Round(($totalBytes / 1MB), 2)
+            $totalMB = 0
+            try {
+                $allFiles = @(Get-ChildItem -LiteralPath $destPath -Recurse -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer })
+                $totalBytes = if ($allFiles.Count -gt 0) { ($allFiles | Measure-Object -Property Length -Sum).Sum } else { 0 }
+                $totalMB = [math]::Round(([double]$totalBytes / 1MB), 2)
+            }
+            catch {
+                $totalMB = 0
+            }
 
             $script:LastDest1 = $destPath
             $script:LastInfo1 = Join-Path -Path $destPath -ChildPath "info-backup.txt"
@@ -2337,7 +2526,7 @@ function Show-DriverBackupGUI {
                 "--- LISTA DE DRIVERS EXPORTADOS ---"
             ) + $exportedNames
 
-            try { $logContent | Out-File -LiteralPath $script:LastInfo1 -Encoding UTF8 -Force; $btnInfo1.Visible = $true } catch {}
+            try { [System.IO.File]::WriteAllLines($script:LastInfo1, $logContent, (New-Object System.Text.UTF8Encoding($true))); $btnInfo1.Visible = $true } catch {}
             $btnOpen1.Visible = $true
             $txtOut1.Text = "BACKUP CONCLU$([char]0x00CD)DO! $copied pacote(s) ($totalMB MB) em ${duration}s.`r`nDestino: $destPath"
 
@@ -2750,7 +2939,7 @@ function Show-DriverBackupGUI {
             $sel3p = @(); if ($chk3pApps3.Checked) { foreach ($a in $all3pApps3) { if ($script:Selected3pMap3[$a.Pattern]) { $sel3p += $a.Pattern } } }
             if (-not $selProf -and $selMs.Count -eq 0 -and $sel3p.Count -eq 0 -and -not $chkMas3.Checked) { [System.Windows.Forms.MessageBox]::Show("Selecione um perfil ou marque alguma op$([char]0x00E7)$([char]0x00E3)o inferior.", "Aviso", "OK", "Warning") | Out-Null; return }
             $resp = [System.Windows.Forms.MessageBox]::Show("O perfil selecionado e as op$([char]0x00E7)$([char]0x00F5)es marcadas ser$([char]0x00E3)o executados em uma nova janela do PowerShell.`r`n`r`nDeseja continuar?", "Confirmar Execu$([char]0x00E7)$([char]0x00E3)o", "YesNo", "Question"); if ($resp -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-            try { $tempOpt = New-OptimizationScriptFile -ProfileContent $profContent -ProfileTitle $profTitle -SelectedMsApps $selMs -MsCommandBody $appLists3.MicrosoftScript -Selected3pApps $sel3p -TpCommandBody $appLists3.ThirdPartyScript -RunMas $chkMas3.Checked -RestartExplorer $chkRestartExp3.Checked; Start-Process powershell.exe -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $tempOpt); $lblStatus3.Text = "Nova janela do PowerShell iniciada!" } catch { [System.Windows.Forms.MessageBox]::Show("Erro ao iniciar execu$([char]0x00E7)$([char]0x00E3)o: $($_.Exception.Message)", "Erro", "OK", "Error") | Out-Null }  
+            try { $tempOpt = New-OptimizationScriptFile -ProfileContent $profContent -ProfileTitle $profTitle -SelectedMsApps $selMs -MsCommandBody $appLists3.MicrosoftScript -Selected3pApps $sel3p -TpCommandBody $appLists3.ThirdPartyScript -RunMas $chkMas3.Checked -RestartExplorer $chkRestartExp3.Checked; Start-Process powershell.exe -ArgumentList @("-NoProfile", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", "`"$tempOpt`""); $lblStatus3.Text = "Nova janela do PowerShell iniciada!" } catch { [System.Windows.Forms.MessageBox]::Show("Erro ao iniciar execu$([char]0x00E7)$([char]0x00E3)o: $($_.Exception.Message)", "Erro", "OK", "Error") | Out-Null }
         })
     & $updateAppsUi3
 
@@ -2777,10 +2966,27 @@ function Show-DriverBackupGUI {
 
     $pnlList4 = New-Object System.Windows.Forms.Panel
     $pnlList4.Location = New-Object System.Drawing.Point(0, 68)
-    $pnlList4.Size = New-Object System.Drawing.Size(872, 434)
+    $pnlList4.Size = New-Object System.Drawing.Size(872, 404)
     $pnlList4.BackColor = $bgMain
-    $pnlList4.AutoScroll = $true
     $tabPanel4.Controls.Add($pnlList4)
+
+    $btnPrevPage4 = New-Object System.Windows.Forms.Button
+    $btnPrevPage4.Text = "< Anterior"; $btnPrevPage4.BackColor = $bgInput; $btnPrevPage4.ForeColor = $fgText
+    $btnPrevPage4.FlatStyle = "Flat"; $btnPrevPage4.FlatAppearance.BorderColor = $borderCol
+    $btnPrevPage4.Location = New-Object System.Drawing.Point(0, 476); $btnPrevPage4.Size = New-Object System.Drawing.Size(96, 26)
+    $tabPanel4.Controls.Add($btnPrevPage4)
+
+    $lblPageNum4 = New-Object System.Windows.Forms.Label
+    $lblPageNum4.Text = "P$([char]0x00E1)g. 1/1"; $lblPageNum4.ForeColor = $fgText; $lblPageNum4.Font = $fontSec
+    $lblPageNum4.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $lblPageNum4.Location = New-Object System.Drawing.Point(100, 479); $lblPageNum4.Size = New-Object System.Drawing.Size(84, 20)
+    $tabPanel4.Controls.Add($lblPageNum4)
+
+    $btnNextPage4 = New-Object System.Windows.Forms.Button
+    $btnNextPage4.Text = "Pr$([char]0x00F3)xima >"; $btnNextPage4.BackColor = $bgInput; $btnNextPage4.ForeColor = $fgText
+    $btnNextPage4.FlatStyle = "Flat"; $btnNextPage4.FlatAppearance.BorderColor = $borderCol
+    $btnNextPage4.Location = New-Object System.Drawing.Point(188, 476); $btnNextPage4.Size = New-Object System.Drawing.Size(96, 26)
+    $tabPanel4.Controls.Add($btnNextPage4)
 
     $btnRestartExp4 = New-Object System.Windows.Forms.Button
     $btnRestartExp4.Text = "Reiniciar Explorer"; $btnRestartExp4.BackColor = $accent; $btnRestartExp4.ForeColor = [System.Drawing.Color]::White
@@ -2802,6 +3008,8 @@ function Show-DriverBackupGUI {
 
     $uiTweaks4 = @(Get-InterfaceTweaksCatalog)
     $script:UiRows4 = @()
+    $script:CurrentPage4 = 0
+    $pageSize4 = 7
 
     $updateUiRow4 = {
         param($Row)
@@ -2827,42 +3035,72 @@ function Show-DriverBackupGUI {
         }
     }
 
-    $refreshAllUi4 = {
-        foreach ($r in $script:UiRows4) { & $updateUiRow4 -Row $r }
+    $renderPage4 = {
+        $total = $script:UiRows4.Count
+        $totalPages = [Math]::Max(1, [Math]::Ceiling($total / $pageSize4))
+        if ($script:CurrentPage4 -ge $totalPages) { $script:CurrentPage4 = $totalPages - 1 }
+        if ($script:CurrentPage4 -lt 0) { $script:CurrentPage4 = 0 }
+        $start = $script:CurrentPage4 * $pageSize4
+        $end = $start + $pageSize4 - 1
+
+        for ($idx = 0; $idx -lt $total; $idx++) {
+            $r = $script:UiRows4[$idx]
+            if ($idx -ge $start -and $idx -le $end) {
+                $slot = $idx - $start
+                $r.Card.Location = New-Object System.Drawing.Point(0, ($slot * 58))
+                $r.Card.Visible = $true
+            }
+            else {
+                $r.Card.Visible = $false
+            }
+        }
+        $lblPageNum4.Text = "P$([char]0x00E1)g. $($script:CurrentPage4 + 1)/$totalPages"
+        $btnPrevPage4.Enabled = ($script:CurrentPage4 -gt 0)
+        $btnNextPage4.Enabled = (($script:CurrentPage4 + 1) -lt $totalPages)
+        $hasMulti = ($totalPages -gt 1)
+        $btnPrevPage4.Visible = $hasMulti
+        $lblPageNum4.Visible = $hasMulti
+        $btnNextPage4.Visible = $hasMulti
     }
 
-    $rowY = 0
+    $refreshAllUi4 = {
+        foreach ($r in $script:UiRows4) { & $updateUiRow4 -Row $r }
+        & $renderPage4
+    }
+
     foreach ($tw in $uiTweaks4) {
         $card = New-Object System.Windows.Forms.Panel
-        $card.Location = New-Object System.Drawing.Point(0, $rowY)
-        $card.Size = New-Object System.Drawing.Size(848, 52)
+        $card.Location = New-Object System.Drawing.Point(0, 0)
+        $card.Size = New-Object System.Drawing.Size(872, 52)
         $card.BackColor = $bgCard
+        $card.Visible = $false
         $pnlList4.Controls.Add($card)
 
         $lblN = New-Object System.Windows.Forms.Label
         $lblN.Text = $tw.Name
         $lblN.Font = $fontSec; $lblN.ForeColor = $fgText
-        $lblN.Location = New-Object System.Drawing.Point(14, 7); $lblN.Size = New-Object System.Drawing.Size(520, 20)
+        $lblN.Location = New-Object System.Drawing.Point(14, 7); $lblN.Size = New-Object System.Drawing.Size(540, 20)
         $card.Controls.Add($lblN)
 
         $lblD = New-Object System.Windows.Forms.Label
         $lblD.Text = $tw.Description
         $lblD.ForeColor = $fgMuted
-        $lblD.Location = New-Object System.Drawing.Point(14, 27); $lblD.Size = New-Object System.Drawing.Size(520, 18)
+        $lblD.Location = New-Object System.Drawing.Point(14, 27); $lblD.Size = New-Object System.Drawing.Size(540, 18)
         $card.Controls.Add($lblD)
 
         $lblB = New-Object System.Windows.Forms.Label
         $lblB.Font = $fontSec
         $lblB.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-        $lblB.Location = New-Object System.Drawing.Point(542, 15); $lblB.Size = New-Object System.Drawing.Size(140, 22)
+        $lblB.Location = New-Object System.Drawing.Point(564, 15); $lblB.Size = New-Object System.Drawing.Size(140, 22)
         $card.Controls.Add($lblB)
 
         $btnA = New-Object System.Windows.Forms.Button
         $btnA.Font = $fontSec; $btnA.FlatStyle = "Flat"
-        $btnA.Location = New-Object System.Drawing.Point(692, 10); $btnA.Size = New-Object System.Drawing.Size(142, 32)
+        $btnA.Location = New-Object System.Drawing.Point(716, 10); $btnA.Size = New-Object System.Drawing.Size(142, 32)
         $card.Controls.Add($btnA)
 
         $rowObj = [PSCustomObject]@{
+            Card     = $card
             Tweak    = $tw
             Badge    = $lblB
             Button   = $btnA
@@ -2891,8 +3129,10 @@ function Show-DriverBackupGUI {
             })
 
         $script:UiRows4 += $rowObj
-        $rowY += 58
     }
+
+    $btnPrevPage4.Add_Click({ $script:CurrentPage4--; & $renderPage4 })
+    $btnNextPage4.Add_Click({ $script:CurrentPage4++; & $renderPage4 })
 
     $btnRestartExp4.Add_Click({
             $lblStatus4.Text = "Reiniciando Windows Explorer..."
@@ -2910,14 +3150,74 @@ function Show-DriverBackupGUI {
     & $refreshAllUi4
 
     # ==========================================================================
-    # ABA 5: SISTEMA (ENERGIA, WINDOWS UPDATE, DEFENDER, HIBERNACAO)
+    # ABA 5: SISTEMA (6 CARDS PAGINADOS - WIN 10 / WIN 11)
     # ==========================================================================
-    # Card 1: Plano de Energia
+    $pnlCardsArea5 = New-Object System.Windows.Forms.Panel
+    $pnlCardsArea5.Location = New-Object System.Drawing.Point(0, 0)
+    $pnlCardsArea5.Size = New-Object System.Drawing.Size(872, 474)
+    $pnlCardsArea5.BackColor = $bgMain
+    $tabPanel5.Controls.Add($pnlCardsArea5)
+
+    # Card 1: Atalhos Rapidos de Manutencao
+    $pnlShortcuts5 = New-Object System.Windows.Forms.Panel
+    $pnlShortcuts5.Size = New-Object System.Drawing.Size(872, 112)
+    $pnlShortcuts5.BackColor = $bgCard
+    $pnlCardsArea5.Controls.Add($pnlShortcuts5)
+
+    $lblShortTitle5 = New-Object System.Windows.Forms.Label
+    $lblShortTitle5.Text = "1. Atalhos R$([char]0x00E1)pidos de Manuten$([char]0x00E7)$([char]0x00E3)o"
+    $lblShortTitle5.Font = $fontSec; $lblShortTitle5.ForeColor = $fgText
+    $lblShortTitle5.Location = New-Object System.Drawing.Point(14, 10); $lblShortTitle5.AutoSize = $true
+    $pnlShortcuts5.Controls.Add($lblShortTitle5)
+
+    $lblShortState5 = New-Object System.Windows.Forms.Label
+    $lblShortState5.Text = "Acesso Direto (Win 10 / Win 11)"
+    $lblShortState5.Font = $fontSec; $lblShortState5.ForeColor = $accentOk
+    $lblShortState5.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+    $lblShortState5.Location = New-Object System.Drawing.Point(400, 10); $lblShortState5.Size = New-Object System.Drawing.Size(458, 20)
+    $pnlShortcuts5.Controls.Add($lblShortState5)
+
+    $btnShortSvc5 = New-Object System.Windows.Forms.Button
+    $btnShortSvc5.Text = "Servi$([char]0x00E7)os"; $btnShortSvc5.BackColor = $bgInput; $btnShortSvc5.ForeColor = $fgText
+    $btnShortSvc5.Font = $fontSec; $btnShortSvc5.FlatStyle = "Flat"; $btnShortSvc5.FlatAppearance.BorderColor = $borderCol
+    $btnShortSvc5.Location = New-Object System.Drawing.Point(14, 42); $btnShortSvc5.Size = New-Object System.Drawing.Size(162, 38)
+    $pnlShortcuts5.Controls.Add($btnShortSvc5)
+
+    $btnShortCtrl5 = New-Object System.Windows.Forms.Button
+    $btnShortCtrl5.Text = "Painel de Controle"; $btnShortCtrl5.BackColor = $bgInput; $btnShortCtrl5.ForeColor = $fgText
+    $btnShortCtrl5.Font = $fontSec; $btnShortCtrl5.FlatStyle = "Flat"; $btnShortCtrl5.FlatAppearance.BorderColor = $borderCol
+    $btnShortCtrl5.Location = New-Object System.Drawing.Point(184, 42); $btnShortCtrl5.Size = New-Object System.Drawing.Size(162, 38)
+    $pnlShortcuts5.Controls.Add($btnShortCtrl5)
+
+    $btnShortDev5 = New-Object System.Windows.Forms.Button
+    $btnShortDev5.Text = "Dispositivos"; $btnShortDev5.BackColor = $bgInput; $btnShortDev5.ForeColor = $fgText
+    $btnShortDev5.Font = $fontSec; $btnShortDev5.FlatStyle = "Flat"; $btnShortDev5.FlatAppearance.BorderColor = $borderCol
+    $btnShortDev5.Location = New-Object System.Drawing.Point(354, 42); $btnShortDev5.Size = New-Object System.Drawing.Size(162, 38)
+    $pnlShortcuts5.Controls.Add($btnShortDev5)
+
+    $btnShortTemp5 = New-Object System.Windows.Forms.Button
+    $btnShortTemp5.Text = "Pasta Temp"; $btnShortTemp5.BackColor = $bgInput; $btnShortTemp5.ForeColor = $fgText
+    $btnShortTemp5.Font = $fontSec; $btnShortTemp5.FlatStyle = "Flat"; $btnShortTemp5.FlatAppearance.BorderColor = $borderCol
+    $btnShortTemp5.Location = New-Object System.Drawing.Point(524, 42); $btnShortTemp5.Size = New-Object System.Drawing.Size(162, 38)
+    $pnlShortcuts5.Controls.Add($btnShortTemp5)
+
+    $btnShortReg5 = New-Object System.Windows.Forms.Button
+    $btnShortReg5.Text = "Editor de Registro"; $btnShortReg5.BackColor = $bgInput; $btnShortReg5.ForeColor = $fgText
+    $btnShortReg5.Font = $fontSec; $btnShortReg5.FlatStyle = "Flat"; $btnShortReg5.FlatAppearance.BorderColor = $borderCol
+    $btnShortReg5.Location = New-Object System.Drawing.Point(694, 42); $btnShortReg5.Size = New-Object System.Drawing.Size(164, 38)
+    $pnlShortcuts5.Controls.Add($btnShortReg5)
+
+    $lblShortHint5 = New-Object System.Windows.Forms.Label
+    $lblShortHint5.Text = "Abre diretamente Servi$([char]0x00E7)os, Painel de Controle Cl$([char]0x00E1)ssico, Gerenciador de Dispositivos, %TEMP% ou Regedit."
+    $lblShortHint5.ForeColor = $fgMuted
+    $lblShortHint5.Location = New-Object System.Drawing.Point(14, 86); $lblShortHint5.Size = New-Object System.Drawing.Size(844, 18)
+    $pnlShortcuts5.Controls.Add($lblShortHint5)
+
+    # Card 7: Plano de Energia
     $pnlPower5 = New-Object System.Windows.Forms.Panel
-    $pnlPower5.Location = New-Object System.Drawing.Point(0, 0)
-    $pnlPower5.Size = New-Object System.Drawing.Size(872, 102)
+    $pnlPower5.Size = New-Object System.Drawing.Size(872, 112)
     $pnlPower5.BackColor = $bgCard
-    $tabPanel5.Controls.Add($pnlPower5)
+    $pnlCardsArea5.Controls.Add($pnlPower5)
 
     $lblPowerTitle5 = New-Object System.Windows.Forms.Label
     $lblPowerTitle5.Text = "1. Plano de Energia do Windows"
@@ -2934,25 +3234,30 @@ function Show-DriverBackupGUI {
 
     $btnPowBal5 = New-Object System.Windows.Forms.Button
     $btnPowBal5.Text = "Equilibrado (Balanced)"; $btnPowBal5.Font = $fontSec; $btnPowBal5.FlatStyle = "Flat"
-    $btnPowBal5.Location = New-Object System.Drawing.Point(14, 44); $btnPowBal5.Size = New-Object System.Drawing.Size(272, 40)
+    $btnPowBal5.Location = New-Object System.Drawing.Point(14, 42); $btnPowBal5.Size = New-Object System.Drawing.Size(272, 38)
     $pnlPower5.Controls.Add($btnPowBal5)
 
     $btnPowHigh5 = New-Object System.Windows.Forms.Button
     $btnPowHigh5.Text = "Alto Desempenho"; $btnPowHigh5.Font = $fontSec; $btnPowHigh5.FlatStyle = "Flat"
-    $btnPowHigh5.Location = New-Object System.Drawing.Point(300, 44); $btnPowHigh5.Size = New-Object System.Drawing.Size(272, 40)
+    $btnPowHigh5.Location = New-Object System.Drawing.Point(300, 42); $btnPowHigh5.Size = New-Object System.Drawing.Size(272, 38)
     $pnlPower5.Controls.Add($btnPowHigh5)
 
     $btnPowUlt5 = New-Object System.Windows.Forms.Button
     $btnPowUlt5.Text = "Desempenho M$([char]0x00E1)ximo (Ultimate)"; $btnPowUlt5.Font = $fontSec; $btnPowUlt5.FlatStyle = "Flat"
-    $btnPowUlt5.Location = New-Object System.Drawing.Point(586, 44); $btnPowUlt5.Size = New-Object System.Drawing.Size(272, 40)
+    $btnPowUlt5.Location = New-Object System.Drawing.Point(586, 42); $btnPowUlt5.Size = New-Object System.Drawing.Size(272, 38)
     $pnlPower5.Controls.Add($btnPowUlt5)
+
+    $lblPowHint5 = New-Object System.Windows.Forms.Label
+    $lblPowHint5.Text = "Cria ou ativa o plano diretamente no powercfg (compat$([char]0x00ED)vel com Windows 10 e Windows 11)."
+    $lblPowHint5.ForeColor = $fgMuted
+    $lblPowHint5.Location = New-Object System.Drawing.Point(14, 86); $lblPowHint5.Size = New-Object System.Drawing.Size(844, 18)
+    $pnlPower5.Controls.Add($lblPowHint5)
 
     # Card 2: Windows Update
     $pnlUpd5 = New-Object System.Windows.Forms.Panel
-    $pnlUpd5.Location = New-Object System.Drawing.Point(0, 110)
-    $pnlUpd5.Size = New-Object System.Drawing.Size(872, 128)
+    $pnlUpd5.Size = New-Object System.Drawing.Size(872, 112)
     $pnlUpd5.BackColor = $bgCard
-    $tabPanel5.Controls.Add($pnlUpd5)
+    $pnlCardsArea5.Controls.Add($pnlUpd5)
 
     $lblUpdTitle5 = New-Object System.Windows.Forms.Label
     $lblUpdTitle5.Text = "2. Pol$([char]0x00ED)tica do Windows Update"
@@ -2961,48 +3266,42 @@ function Show-DriverBackupGUI {
     $pnlUpd5.Controls.Add($lblUpdTitle5)
 
     $lblUpdState5 = New-Object System.Windows.Forms.Label
-    $lblUpdState5.Text = "Pol$([char]0x00ED)tica: Detectando..."
+    $lblUpdState5.Text = "Status: Detectando..."
     $lblUpdState5.Font = $fontSec; $lblUpdState5.ForeColor = $accentOk
     $lblUpdState5.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-    $lblUpdState5.Location = New-Object System.Drawing.Point(400, 10); $lblUpdState5.Size = New-Object System.Drawing.Size(458, 20)
+    $lblUpdState5.Location = New-Object System.Drawing.Point(340, 10); $lblUpdState5.Size = New-Object System.Drawing.Size(518, 20)
     $pnlUpd5.Controls.Add($lblUpdState5)
 
     $btnUpdDef5 = New-Object System.Windows.Forms.Button
-    $btnUpdDef5.Text = "Padr$([char]0x00E3)o do Windows"; $btnUpdDef5.Font = $fontSec; $btnUpdDef5.FlatStyle = "Flat"
-    $btnUpdDef5.Location = New-Object System.Drawing.Point(14, 40); $btnUpdDef5.Size = New-Object System.Drawing.Size(272, 36)
+    $btnUpdDef5.Text = "Padr$([char]0x00E3)o do Windows (Ativo)"; $btnUpdDef5.Font = $fontSec; $btnUpdDef5.FlatStyle = "Flat"
+    $btnUpdDef5.Location = New-Object System.Drawing.Point(14, 42); $btnUpdDef5.Size = New-Object System.Drawing.Size(272, 38)
     $pnlUpd5.Controls.Add($btnUpdDef5)
 
-    $btnUpdSec5 = New-Object System.Windows.Forms.Button
-    $btnUpdSec5.Text = "Apenas Seguran$([char]0x00E7)a"; $btnUpdSec5.Font = $fontSec; $btnUpdSec5.FlatStyle = "Flat"
-    $btnUpdSec5.Location = New-Object System.Drawing.Point(300, 40); $btnUpdSec5.Size = New-Object System.Drawing.Size(272, 36)
-    $pnlUpd5.Controls.Add($btnUpdSec5)
-
-    $btnUpdDis5 = New-Object System.Windows.Forms.Button
-    $btnUpdDis5.Text = "Desativar Updates"; $btnUpdDis5.Font = $fontSec; $btnUpdDis5.FlatStyle = "Flat"
-    $btnUpdDis5.Location = New-Object System.Drawing.Point(586, 40); $btnUpdDis5.Size = New-Object System.Drawing.Size(272, 36)
-    $pnlUpd5.Controls.Add($btnUpdDis5)
-
-    $btnUpdCheck5 = New-Object System.Windows.Forms.Button
-    $btnUpdCheck5.Text = "Verificar Atualiza$([char]0x00E7)$([char]0x00F5)es"; $btnUpdCheck5.BackColor = $bgInput; $btnUpdCheck5.ForeColor = $fgText
-    $btnUpdCheck5.FlatStyle = "Flat"; $btnUpdCheck5.FlatAppearance.BorderColor = $borderCol
-    $btnUpdCheck5.Location = New-Object System.Drawing.Point(14, 86); $btnUpdCheck5.Size = New-Object System.Drawing.Size(210, 30)
-    $pnlUpd5.Controls.Add($btnUpdCheck5)
-
     $btnUpdPause5 = New-Object System.Windows.Forms.Button
-    $btnUpdPause5.Text = "Liberar Pausa de 20 Anos"; $btnUpdPause5.BackColor = $bgInput; $btnUpdPause5.ForeColor = $fgText
-    $btnUpdPause5.FlatStyle = "Flat"; $btnUpdPause5.FlatAppearance.BorderColor = $borderCol
-    $btnUpdPause5.Location = New-Object System.Drawing.Point(234, 86); $btnUpdPause5.Size = New-Object System.Drawing.Size(210, 30)
+    $btnUpdPause5.Text = "Pausar por 20 Anos (2046)"; $btnUpdPause5.Font = $fontSec; $btnUpdPause5.FlatStyle = "Flat"
+    $btnUpdPause5.Location = New-Object System.Drawing.Point(300, 42); $btnUpdPause5.Size = New-Object System.Drawing.Size(272, 38)
     $pnlUpd5.Controls.Add($btnUpdPause5)
+
+    $btnUpdOpen5 = New-Object System.Windows.Forms.Button
+    $btnUpdOpen5.Text = "Abrir Windows Update"; $btnUpdOpen5.BackColor = $bgInput; $btnUpdOpen5.ForeColor = $fgText
+    $btnUpdOpen5.Font = $fontSec; $btnUpdOpen5.FlatStyle = "Flat"; $btnUpdOpen5.FlatAppearance.BorderColor = $borderCol
+    $btnUpdOpen5.Location = New-Object System.Drawing.Point(586, 42); $btnUpdOpen5.Size = New-Object System.Drawing.Size(272, 38)
+    $pnlUpd5.Controls.Add($btnUpdOpen5)
+
+    $lblUpdHint5 = New-Object System.Windows.Forms.Label
+    $lblUpdHint5.Text = "A pausa oficial de 20 anos suspende atualiza$([char]0x00E7)$([char]0x00F5)es sem que o sistema religue o servi$([char]0x00E7)o sozinho."
+    $lblUpdHint5.ForeColor = $fgMuted
+    $lblUpdHint5.Location = New-Object System.Drawing.Point(14, 86); $lblUpdHint5.Size = New-Object System.Drawing.Size(844, 18)
+    $pnlUpd5.Controls.Add($lblUpdHint5)
 
     # Card 3: Windows Defender
     $pnlDef5 = New-Object System.Windows.Forms.Panel
-    $pnlDef5.Location = New-Object System.Drawing.Point(0, 246)
-    $pnlDef5.Size = New-Object System.Drawing.Size(872, 130)
+    $pnlDef5.Size = New-Object System.Drawing.Size(872, 112)
     $pnlDef5.BackColor = $bgCard
-    $tabPanel5.Controls.Add($pnlDef5)
+    $pnlCardsArea5.Controls.Add($pnlDef5)
 
     $lblDefTitle5 = New-Object System.Windows.Forms.Label
-    $lblDefTitle5.Text = "3. Windows Defender (Antiv$([char]0x00ED)rus)"
+    $lblDefTitle5.Text = "3. Windows Defender (Diagn$([char]0x00F3)stico Real e Atalhos)"
     $lblDefTitle5.Font = $fontSec; $lblDefTitle5.ForeColor = $fgText
     $lblDefTitle5.Location = New-Object System.Drawing.Point(14, 10); $lblDefTitle5.AutoSize = $true
     $pnlDef5.Controls.Add($lblDefTitle5)
@@ -3014,42 +3313,29 @@ function Show-DriverBackupGUI {
     $lblDefState5.Location = New-Object System.Drawing.Point(340, 10); $lblDefState5.Size = New-Object System.Drawing.Size(518, 20)
     $pnlDef5.Controls.Add($lblDefState5)
 
-    $btnDefToggle5 = New-Object System.Windows.Forms.Button
-    $btnDefToggle5.Text = "Desativar Tempo Real"; $btnDefToggle5.BackColor = $bgInput; $btnDefToggle5.ForeColor = $fgText
-    $btnDefToggle5.Font = $fontSec; $btnDefToggle5.FlatStyle = "Flat"; $btnDefToggle5.FlatAppearance.BorderColor = $borderCol
-    $btnDefToggle5.Location = New-Object System.Drawing.Point(14, 42); $btnDefToggle5.Size = New-Object System.Drawing.Size(202, 36)
-    $pnlDef5.Controls.Add($btnDefToggle5)
-
-    $btnDefCpu5 = New-Object System.Windows.Forms.Button
-    $btnDefCpu5.Text = "Limitar CPU (25%)"; $btnDefCpu5.BackColor = $bgInput; $btnDefCpu5.ForeColor = $fgText
-    $btnDefCpu5.Font = $fontSec; $btnDefCpu5.FlatStyle = "Flat"; $btnDefCpu5.FlatAppearance.BorderColor = $borderCol
-    $btnDefCpu5.Location = New-Object System.Drawing.Point(228, 42); $btnDefCpu5.Size = New-Object System.Drawing.Size(202, 36)
-    $pnlDef5.Controls.Add($btnDefCpu5)
-
-    $btnDefScan5 = New-Object System.Windows.Forms.Button
-    $btnDefScan5.Text = "Varredura R$([char]0x00E1)pida"; $btnDefScan5.BackColor = $bgInput; $btnDefScan5.ForeColor = $fgText
-    $btnDefScan5.Font = $fontSec; $btnDefScan5.FlatStyle = "Flat"; $btnDefScan5.FlatAppearance.BorderColor = $borderCol
-    $btnDefScan5.Location = New-Object System.Drawing.Point(442, 42); $btnDefScan5.Size = New-Object System.Drawing.Size(202, 36)
-    $pnlDef5.Controls.Add($btnDefScan5)
-
     $btnDefOpen5 = New-Object System.Windows.Forms.Button
-    $btnDefOpen5.Text = "Abrir Seguran$([char]0x00E7)a do Win"; $btnDefOpen5.BackColor = $bgInput; $btnDefOpen5.ForeColor = $fgText
-    $btnDefOpen5.Font = $fontSec; $btnDefOpen5.FlatStyle = "Flat"; $btnDefOpen5.FlatAppearance.BorderColor = $borderCol
-    $btnDefOpen5.Location = New-Object System.Drawing.Point(656, 42); $btnDefOpen5.Size = New-Object System.Drawing.Size(202, 36)
+    $btnDefOpen5.Text = "Abrir Prote$([char]0x00E7)$([char]0x00E3)o contra V$([char]0x00ED)rus"; $btnDefOpen5.BackColor = $accent; $btnDefOpen5.ForeColor = [System.Drawing.Color]::White
+    $btnDefOpen5.Font = $fontSec; $btnDefOpen5.FlatStyle = "Flat"; $btnDefOpen5.FlatAppearance.BorderSize = 0
+    $btnDefOpen5.Location = New-Object System.Drawing.Point(14, 42); $btnDefOpen5.Size = New-Object System.Drawing.Size(415, 38)
     $pnlDef5.Controls.Add($btnDefOpen5)
 
+    $btnDefCpu5 = New-Object System.Windows.Forms.Button
+    $btnDefCpu5.Text = "Limitar CPU Scan (25%)"; $btnDefCpu5.BackColor = $bgInput; $btnDefCpu5.ForeColor = $fgText
+    $btnDefCpu5.Font = $fontSec; $btnDefCpu5.FlatStyle = "Flat"; $btnDefCpu5.FlatAppearance.BorderColor = $borderCol
+    $btnDefCpu5.Location = New-Object System.Drawing.Point(443, 42); $btnDefCpu5.Size = New-Object System.Drawing.Size(415, 38)
+    $pnlDef5.Controls.Add($btnDefCpu5)
+
     $lblDefHint5 = New-Object System.Windows.Forms.Label
-    $lblDefHint5.Text = "Nota: Se a Prote$([char]0x00E7)$([char]0x00E3)o contra Adultera$([char]0x00E7)$([char]0x00E3)o (Tamper Protection) estiver ativa, desative-a em 'Abrir Seguran$([char]0x00E7)a do Win'."
+    $lblDefHint5.Text = "Use 'Abrir Prote$([char]0x00E7)$([char]0x00E3)o contra V$([char]0x00ED)rus' para alternar a Prote$([char]0x00E7)$([char]0x00E3)o em Tempo Real ou Tamper Protection direto no Windows."
     $lblDefHint5.ForeColor = $fgMuted
-    $lblDefHint5.Location = New-Object System.Drawing.Point(14, 90); $lblDefHint5.Size = New-Object System.Drawing.Size(844, 24)
+    $lblDefHint5.Location = New-Object System.Drawing.Point(14, 86); $lblDefHint5.Size = New-Object System.Drawing.Size(844, 18)
     $pnlDef5.Controls.Add($lblDefHint5)
 
     # Card 4: Hibernacao, Inicializacao Rapida e Ponto de Restauracao
     $pnlExtra5 = New-Object System.Windows.Forms.Panel
-    $pnlExtra5.Location = New-Object System.Drawing.Point(0, 384)
-    $pnlExtra5.Size = New-Object System.Drawing.Size(872, 108)
+    $pnlExtra5.Size = New-Object System.Drawing.Size(872, 112)
     $pnlExtra5.BackColor = $bgCard
-    $tabPanel5.Controls.Add($pnlExtra5)
+    $pnlCardsArea5.Controls.Add($pnlExtra5)
 
     $lblExtraTitle5 = New-Object System.Windows.Forms.Label
     $lblExtraTitle5.Text = "4. Hiberna$([char]0x00E7)$([char]0x00E3)o, Inicializa$([char]0x00E7)$([char]0x00E3)o R$([char]0x00E1)pida e Restaura$([char]0x00E7)$([char]0x00E3)o"
@@ -3067,33 +3353,309 @@ function Show-DriverBackupGUI {
     $btnHib5 = New-Object System.Windows.Forms.Button
     $btnHib5.Text = "Alternar Hiberna$([char]0x00E7)$([char]0x00E3)o"; $btnHib5.BackColor = $bgInput; $btnHib5.ForeColor = $fgText
     $btnHib5.Font = $fontSec; $btnHib5.FlatStyle = "Flat"; $btnHib5.FlatAppearance.BorderColor = $borderCol
-    $btnHib5.Location = New-Object System.Drawing.Point(14, 46); $btnHib5.Size = New-Object System.Drawing.Size(272, 40)
+    $btnHib5.Location = New-Object System.Drawing.Point(14, 42); $btnHib5.Size = New-Object System.Drawing.Size(272, 38)
     $pnlExtra5.Controls.Add($btnHib5)
 
     $btnFastBoot5 = New-Object System.Windows.Forms.Button
     $btnFastBoot5.Text = "Alternar Inic. R$([char]0x00E1)pida"; $btnFastBoot5.BackColor = $bgInput; $btnFastBoot5.ForeColor = $fgText
     $btnFastBoot5.Font = $fontSec; $btnFastBoot5.FlatStyle = "Flat"; $btnFastBoot5.FlatAppearance.BorderColor = $borderCol
-    $btnFastBoot5.Location = New-Object System.Drawing.Point(300, 46); $btnFastBoot5.Size = New-Object System.Drawing.Size(272, 40)
+    $btnFastBoot5.Location = New-Object System.Drawing.Point(300, 42); $btnFastBoot5.Size = New-Object System.Drawing.Size(272, 38)
     $pnlExtra5.Controls.Add($btnFastBoot5)
 
     $btnRestorePt5 = New-Object System.Windows.Forms.Button
     $btnRestorePt5.Text = "Criar Ponto de Restaura$([char]0x00E7)$([char]0x00E3)o"; $btnRestorePt5.BackColor = $bgInput; $btnRestorePt5.ForeColor = $fgText
     $btnRestorePt5.Font = $fontSec; $btnRestorePt5.FlatStyle = "Flat"; $btnRestorePt5.FlatAppearance.BorderColor = $borderCol
-    $btnRestorePt5.Location = New-Object System.Drawing.Point(586, 46); $btnRestorePt5.Size = New-Object System.Drawing.Size(272, 40)
+    $btnRestorePt5.Location = New-Object System.Drawing.Point(586, 42); $btnRestorePt5.Size = New-Object System.Drawing.Size(272, 38)
     $pnlExtra5.Controls.Add($btnRestorePt5)
 
-    # Rodape Aba 5
+    $lblExtraHint5 = New-Object System.Windows.Forms.Label
+    $lblExtraHint5.Text = "Cria pontos de restaura$([char]0x00E7)$([char]0x00E3)o sem a trava de 24h do Windows e gerencia o arquivo hiberfil.sys."
+    $lblExtraHint5.ForeColor = $fgMuted
+    $lblExtraHint5.Location = New-Object System.Drawing.Point(14, 86); $lblExtraHint5.Size = New-Object System.Drawing.Size(844, 18)
+    $pnlExtra5.Controls.Add($lblExtraHint5)
+
+    # Card 5 (Pagina 2): Controle de Conta de Usuario (UAC)
+    $pnlUac5 = New-Object System.Windows.Forms.Panel
+    $pnlUac5.Size = New-Object System.Drawing.Size(872, 112)
+    $pnlUac5.BackColor = $bgCard
+    $pnlCardsArea5.Controls.Add($pnlUac5)
+
+    $lblUacTitle5 = New-Object System.Windows.Forms.Label
+    $lblUacTitle5.Text = "5. Controle de Conta de Usu$([char]0x00E1)rio (UAC)"
+    $lblUacTitle5.Font = $fontSec; $lblUacTitle5.ForeColor = $fgText
+    $lblUacTitle5.Location = New-Object System.Drawing.Point(14, 10); $lblUacTitle5.AutoSize = $true
+    $pnlUac5.Controls.Add($lblUacTitle5)
+
+    $lblUacState5 = New-Object System.Windows.Forms.Label
+    $lblUacState5.Text = "Status: Detectando..."
+    $lblUacState5.Font = $fontSec; $lblUacState5.ForeColor = $accentOk
+    $lblUacState5.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+    $lblUacState5.Location = New-Object System.Drawing.Point(400, 10); $lblUacState5.Size = New-Object System.Drawing.Size(458, 20)
+    $pnlUac5.Controls.Add($lblUacState5)
+
+    $btnUacOn5 = New-Object System.Windows.Forms.Button
+    $btnUacOn5.Text = "Ativar (Padr$([char]0x00E3)o Recomendado)"; $btnUacOn5.Font = $fontSec; $btnUacOn5.FlatStyle = "Flat"
+    $btnUacOn5.Location = New-Object System.Drawing.Point(14, 42); $btnUacOn5.Size = New-Object System.Drawing.Size(415, 38)
+    $pnlUac5.Controls.Add($btnUacOn5)
+
+    $btnUacOff5 = New-Object System.Windows.Forms.Button
+    $btnUacOff5.Text = "Silenciar Avisos (P$([char]0x00F3)s-Formata$([char]0x00E7)$([char]0x00E3)o)"; $btnUacOff5.Font = $fontSec; $btnUacOff5.FlatStyle = "Flat"
+    $btnUacOff5.Location = New-Object System.Drawing.Point(443, 42); $btnUacOff5.Size = New-Object System.Drawing.Size(415, 38)
+    $pnlUac5.Controls.Add($btnUacOff5)
+
+    $lblUacHint5 = New-Object System.Windows.Forms.Label
+    $lblUacHint5.Text = "Silencie os prompts durante instala$([char]0x00E7)$([char]0x00F5)es em bancada e reative o padr$([char]0x00E3)o antes de entregar ao cliente."
+    $lblUacHint5.ForeColor = $fgMuted
+    $lblUacHint5.Location = New-Object System.Drawing.Point(14, 86); $lblUacHint5.Size = New-Object System.Drawing.Size(844, 18)
+    $pnlUac5.Controls.Add($lblUacHint5)
+
+    # Card 6 (Pagina 2): Manutencao e Reparo Rapido do Windows
+    $pnlRep5 = New-Object System.Windows.Forms.Panel
+    $pnlRep5.Size = New-Object System.Drawing.Size(872, 112)
+    $pnlRep5.BackColor = $bgCard
+    $pnlCardsArea5.Controls.Add($pnlRep5)
+
+    $lblRepTitle5 = New-Object System.Windows.Forms.Label
+    $lblRepTitle5.Text = "6. Manuten$([char]0x00E7)$([char]0x00E3)o e Reparo R$([char]0x00E1)pido do Windows"
+    $lblRepTitle5.Font = $fontSec; $lblRepTitle5.ForeColor = $fgText
+    $lblRepTitle5.Location = New-Object System.Drawing.Point(14, 10); $lblRepTitle5.AutoSize = $true
+    $pnlRep5.Controls.Add($lblRepTitle5)
+
+    $lblRepState5 = New-Object System.Windows.Forms.Label
+    $lblRepState5.Text = "Ferramentas Nativas"
+    $lblRepState5.Font = $fontSec; $lblRepState5.ForeColor = $fgMuted
+    $lblRepState5.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+    $lblRepState5.Location = New-Object System.Drawing.Point(400, 10); $lblRepState5.Size = New-Object System.Drawing.Size(458, 20)
+    $pnlRep5.Controls.Add($lblRepState5)
+
+    $btnCleanTemp5 = New-Object System.Windows.Forms.Button
+    $btnCleanTemp5.Text = "Limpar Arquivos Tempor$([char]0x00E1)rios"; $btnCleanTemp5.BackColor = $bgInput; $btnCleanTemp5.ForeColor = $fgText
+    $btnCleanTemp5.Font = $fontSec; $btnCleanTemp5.FlatStyle = "Flat"; $btnCleanTemp5.FlatAppearance.BorderColor = $borderCol
+    $btnCleanTemp5.Location = New-Object System.Drawing.Point(14, 42); $btnCleanTemp5.Size = New-Object System.Drawing.Size(272, 38)
+    $pnlRep5.Controls.Add($btnCleanTemp5)
+
+    $btnSfc5 = New-Object System.Windows.Forms.Button
+    $btnSfc5.Text = "Verificar Sistema (SFC)"; $btnSfc5.BackColor = $bgInput; $btnSfc5.ForeColor = $fgText
+    $btnSfc5.Font = $fontSec; $btnSfc5.FlatStyle = "Flat"; $btnSfc5.FlatAppearance.BorderColor = $borderCol
+    $btnSfc5.Location = New-Object System.Drawing.Point(300, 42); $btnSfc5.Size = New-Object System.Drawing.Size(272, 38)
+    $pnlRep5.Controls.Add($btnSfc5)
+
+    $btnDism5 = New-Object System.Windows.Forms.Button
+    $btnDism5.Text = "Reparar Imagem (DISM)"; $btnDism5.BackColor = $bgInput; $btnDism5.ForeColor = $fgText
+    $btnDism5.Font = $fontSec; $btnDism5.FlatStyle = "Flat"; $btnDism5.FlatAppearance.BorderColor = $borderCol
+    $btnDism5.Location = New-Object System.Drawing.Point(586, 42); $btnDism5.Size = New-Object System.Drawing.Size(272, 38)
+    $pnlRep5.Controls.Add($btnDism5)
+
+    $lblRepHint5 = New-Object System.Windows.Forms.Label
+    $lblRepHint5.Text = "Limpa pastas TEMP e cache do Windows Update ou abre SFC / DISM em uma janela separada."
+    $lblRepHint5.ForeColor = $fgMuted
+    $lblRepHint5.Location = New-Object System.Drawing.Point(14, 86); $lblRepHint5.Size = New-Object System.Drawing.Size(844, 18)
+    $pnlRep5.Controls.Add($lblRepHint5)
+
+    # Card 8 (Pagina 2): Chave de Ativacao e Licenca do Windows
+    $pnlKey5 = New-Object System.Windows.Forms.Panel
+    $pnlKey5.Size = New-Object System.Drawing.Size(872, 112)
+    $pnlKey5.BackColor = $bgCard
+    $pnlCardsArea5.Controls.Add($pnlKey5)
+
+    $lblKeyTitle5 = New-Object System.Windows.Forms.Label
+    $lblKeyTitle5.Text = "8. Chave de Ativa$([char]0x00E7)$([char]0x00E3)o e Licen$([char]0x00E7)a do Windows"
+    $lblKeyTitle5.Font = $fontSec; $lblKeyTitle5.ForeColor = $fgText
+    $lblKeyTitle5.Location = New-Object System.Drawing.Point(14, 10); $lblKeyTitle5.AutoSize = $true
+    $pnlKey5.Controls.Add($lblKeyTitle5)
+
+    $lblKeyState5 = New-Object System.Windows.Forms.Label
+    $lblKeyState5.Text = "Licen$([char]0x00E7)a: Detectando..."
+    $lblKeyState5.Font = $fontSec; $lblKeyState5.ForeColor = $accentOk
+    $lblKeyState5.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+    $lblKeyState5.Location = New-Object System.Drawing.Point(400, 10); $lblKeyState5.Size = New-Object System.Drawing.Size(458, 20)
+    $pnlKey5.Controls.Add($lblKeyState5)
+
+    $btnCopyBiosKey5 = New-Object System.Windows.Forms.Button
+    $btnCopyBiosKey5.Text = "Copiar Chave BIOS (OEM)"; $btnCopyBiosKey5.BackColor = $bgInput; $btnCopyBiosKey5.ForeColor = $fgText
+    $btnCopyBiosKey5.Font = $fontSec; $btnCopyBiosKey5.FlatStyle = "Flat"; $btnCopyBiosKey5.FlatAppearance.BorderColor = $borderCol
+    $btnCopyBiosKey5.Location = New-Object System.Drawing.Point(14, 42); $btnCopyBiosKey5.Size = New-Object System.Drawing.Size(415, 38)
+    $pnlKey5.Controls.Add($btnCopyBiosKey5)
+
+    $btnCopySysKey5 = New-Object System.Windows.Forms.Button
+    $btnCopySysKey5.Text = "Copiar Chave do Sistema"; $btnCopySysKey5.BackColor = $bgInput; $btnCopySysKey5.ForeColor = $fgText
+    $btnCopySysKey5.Font = $fontSec; $btnCopySysKey5.FlatStyle = "Flat"; $btnCopySysKey5.FlatAppearance.BorderColor = $borderCol
+    $btnCopySysKey5.Location = New-Object System.Drawing.Point(443, 42); $btnCopySysKey5.Size = New-Object System.Drawing.Size(415, 38)
+    $pnlKey5.Controls.Add($btnCopySysKey5)
+
+    $lblKeyInfo5 = New-Object System.Windows.Forms.Label
+    $lblKeyInfo5.Text = "BIOS (OEM): Detectando...   |   Sistema: Detectando..."
+    $lblKeyInfo5.ForeColor = $fgMuted
+    $lblKeyInfo5.Location = New-Object System.Drawing.Point(14, 86); $lblKeyInfo5.Size = New-Object System.Drawing.Size(844, 18)
+    $pnlKey5.Controls.Add($lblKeyInfo5)
+
+    # Paginacao e Rodape Aba 5
+    $btnPrevPage5 = New-Object System.Windows.Forms.Button
+    $btnPrevPage5.Text = "< Anterior"; $btnPrevPage5.BackColor = $bgInput; $btnPrevPage5.ForeColor = $fgText
+    $btnPrevPage5.FlatStyle = "Flat"; $btnPrevPage5.FlatAppearance.BorderColor = $borderCol
+    $btnPrevPage5.Location = New-Object System.Drawing.Point(0, 480); $btnPrevPage5.Size = New-Object System.Drawing.Size(96, 26)
+    $tabPanel5.Controls.Add($btnPrevPage5)
+
+    $lblPageNum5 = New-Object System.Windows.Forms.Label
+    $lblPageNum5.Text = "P$([char]0x00E1)g. 1/2"; $lblPageNum5.ForeColor = $fgText; $lblPageNum5.Font = $fontSec
+    $lblPageNum5.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $lblPageNum5.Location = New-Object System.Drawing.Point(100, 483); $lblPageNum5.Size = New-Object System.Drawing.Size(84, 20)
+    $tabPanel5.Controls.Add($lblPageNum5)
+
+    $btnNextPage5 = New-Object System.Windows.Forms.Button
+    $btnNextPage5.Text = "Pr$([char]0x00F3)xima >"; $btnNextPage5.BackColor = $bgInput; $btnNextPage5.ForeColor = $fgText
+    $btnNextPage5.FlatStyle = "Flat"; $btnNextPage5.FlatAppearance.BorderColor = $borderCol
+    $btnNextPage5.Location = New-Object System.Drawing.Point(188, 480); $btnNextPage5.Size = New-Object System.Drawing.Size(96, 26)
+    $tabPanel5.Controls.Add($btnNextPage5)
+
     $btnRefresh5 = New-Object System.Windows.Forms.Button
     $btnRefresh5.Text = "Atualizar Status do Sistema"; $btnRefresh5.BackColor = $accent; $btnRefresh5.ForeColor = [System.Drawing.Color]::White
     $btnRefresh5.Font = $fontSec; $btnRefresh5.FlatStyle = "Flat"; $btnRefresh5.FlatAppearance.BorderSize = 0
-    $btnRefresh5.Location = New-Object System.Drawing.Point(0, 504); $btnRefresh5.Size = New-Object System.Drawing.Size(220, 38)
+    $btnRefresh5.Location = New-Object System.Drawing.Point(0, 514); $btnRefresh5.Size = New-Object System.Drawing.Size(220, 38)
     $tabPanel5.Controls.Add($btnRefresh5)
 
     $lblStatus5 = New-Object System.Windows.Forms.Label
     $lblStatus5.Text = "Pronto. Selecione qualquer controle acima."
     $lblStatus5.ForeColor = $fgMuted
-    $lblStatus5.Location = New-Object System.Drawing.Point(234, 513); $lblStatus5.Size = New-Object System.Drawing.Size(638, 22)
+    $lblStatus5.Location = New-Object System.Drawing.Point(234, 523); $lblStatus5.Size = New-Object System.Drawing.Size(638, 22)
     $tabPanel5.Controls.Add($lblStatus5)
+
+    $lblPowerTitle5.Text = "7. Plano de Energia do Windows"
+    $btnShortSvc5.Add_Click({ Start-Process "services.msc"; $lblStatus5.Text = "Servi$([char]0x00E7)os do Windows aberto." })
+    $btnShortCtrl5.Add_Click({ Start-Process "control.exe"; $lblStatus5.Text = "Painel de Controle aberto." })
+    $btnShortDev5.Add_Click({ Start-Process "devmgmt.msc"; $lblStatus5.Text = "Gerenciador de Dispositivos aberto." })
+    $btnShortTemp5.Add_Click({ Start-Process "explorer.exe" "`"$env:TEMP`""; $lblStatus5.Text = "Pasta TEMP do usu$([char]0x00E1)rio aberta." })
+    $btnShortReg5.Add_Click({ Start-Process "regedit.exe"; $lblStatus5.Text = "Editor de Registro aberto." })
+
+    $script:BiosKey5 = $null
+    $script:SysKey5 = $null
+
+    $decodeDigitalProductId5 = {
+        param([byte[]]$DigitalProductId)
+        try {
+            if ($null -eq $DigitalProductId -or $DigitalProductId.Length -lt 67) { return $null }
+            $bytes = [byte[]]$DigitalProductId.Clone()
+            $chars = "BCDFGHJKMPQRTVWXY2346789"
+            $isWin8OrNewer = [int]([math]::Floor($bytes[66] / 6) -band 1)
+            $bytes[66] = [byte](($bytes[66] -band 0xF7) -bor (($isWin8OrNewer -band 2) * 4))
+            $keyOutput = ""
+            $last = 0
+            for ($i = 24; $i -ge 0; $i--) {
+                $cur = 0
+                for ($j = 14; $j -ge 0; $j--) {
+                    $cur = ($cur * 256) + [int]$bytes[$j + 52]
+                    $bytes[$j + 52] = [byte][math]::Floor($cur / 24)
+                    $cur = $cur % 24
+                }
+                $keyOutput = "$($chars[$cur])$keyOutput"
+                $last = $cur
+            }
+            if ($isWin8OrNewer -eq 1 -and $last -ge 0 -and $last -lt $keyOutput.Length) {
+                $keyPart1 = if ($last -gt 0) { $keyOutput.Substring(1, $last) } else { "" }
+                $keyPart2 = if (($last + 1) -lt $keyOutput.Length) { $keyOutput.Substring($last + 1) } else { "" }
+                $keyOutput = $keyPart1 + "N" + $keyPart2
+            }
+            if ($keyOutput.Length -eq 25) {
+                return ($keyOutput.Substring(0,5) + "-" + $keyOutput.Substring(5,5) + "-" + $keyOutput.Substring(10,5) + "-" + $keyOutput.Substring(15,5) + "-" + $keyOutput.Substring(20,5))
+            }
+        }
+        catch {}
+        return $null
+    }
+
+    $refreshLicense5 = {
+        $bKey = $null
+        try {
+            $sls = Get-CimInstance -ClassName SoftwareLicensingService -ErrorAction SilentlyContinue
+            if ($sls -and -not [string]::IsNullOrWhiteSpace($sls.OA3xOriginalProductKey)) {
+                $bKey = $sls.OA3xOriginalProductKey.Trim()
+            }
+        }
+        catch {}
+
+        $sKey = $null
+        try {
+            $dpid = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -Name "DigitalProductId" -ErrorAction SilentlyContinue).DigitalProductId
+            if ($dpid) {
+                $decoded = & $decodeDigitalProductId5 -DigitalProductId $dpid
+                if ($decoded -and $decoded -ne "BBBBB-BBBBB-BBBBB-BBBBB-BBBBB") {
+                    $sKey = $decoded
+                }
+            }
+        }
+        catch {}
+
+        $licStatusTxt = "N$([char]0x00E3)o Ativado"
+        $licChannelTxt = ""
+        $licOk = $false
+        try {
+            $slp = Get-CimInstance -ClassName SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($slp) {
+                if ($slp.ProductKeyChannel) { $licChannelTxt = " ($($slp.ProductKeyChannel))" }
+                switch ([int]$slp.LicenseStatus) {
+                    1 { $licStatusTxt = "Ativado Permanentemente"; $licOk = $true }
+                    2 { $licStatusTxt = "Per$([char]0x00ED)odo de Gra$([char]0x00E7)a" }
+                    3 { $licStatusTxt = "Licen$([char]0x00E7)a Estendida" }
+                    5 { $licStatusTxt = "Notifica$([char]0x00E7)$([char]0x00E3)o (Expirado)" }
+                    default { $licStatusTxt = "Status ($($slp.LicenseStatus))" }
+                }
+            }
+        }
+        catch {}
+
+        $script:BiosKey5 = $bKey
+        $script:SysKey5 = $sKey
+        $lblKeyState5.Text = "Licen$([char]0x00E7)a: $licStatusTxt$licChannelTxt"
+        $lblKeyState5.ForeColor = if ($licOk) { $accentOk } else { [System.Drawing.Color]::FromArgb(235, 175, 45) }
+
+        $bDisp = if ($bKey) { $bKey } else { "N$([char]0x00E3)o gravada na BIOS" }
+        $sDisp = if ($sKey) { $sKey } else { "Licen$([char]0x00E7)a Digital (Sem chave fixa)" }
+        $lblKeyInfo5.Text = "BIOS (OEM): $bDisp   |   Sistema: $sDisp"
+        $btnCopyBiosKey5.Enabled = ($null -ne $bKey)
+        $btnCopySysKey5.Enabled = ($null -ne $sKey)
+    }
+
+    $btnCopyBiosKey5.Add_Click({
+        if ($script:BiosKey5) {
+            try { [System.Windows.Forms.Clipboard]::SetText($script:BiosKey5); $lblStatus5.Text = "Chave BIOS (OEM) copiada: $($script:BiosKey5)" } catch {}
+        }
+    })
+    $btnCopySysKey5.Add_Click({
+        if ($script:SysKey5) {
+            try { [System.Windows.Forms.Clipboard]::SetText($script:SysKey5); $lblStatus5.Text = "Chave do Sistema copiada: $($script:SysKey5)" } catch {}
+        }
+    })
+
+    $cards5 = @($pnlShortcuts5, $pnlUpd5, $pnlDef5, $pnlExtra5, $pnlUac5, $pnlRep5, $pnlPower5, $pnlKey5)
+    $script:CurrentPage5 = 0
+    $pageSize5 = 4
+
+    $renderPage5 = {
+        $total = $cards5.Count
+        $totalPages = [Math]::Max(1, [Math]::Ceiling($total / $pageSize5))
+        if ($script:CurrentPage5 -ge $totalPages) { $script:CurrentPage5 = $totalPages - 1 }
+        if ($script:CurrentPage5 -lt 0) { $script:CurrentPage5 = 0 }
+        $start = $script:CurrentPage5 * $pageSize5
+        $end = $start + $pageSize5 - 1
+
+        for ($idx = 0; $idx -lt $total; $idx++) {
+            $c = $cards5[$idx]
+            if ($idx -ge $start -and $idx -le $end) {
+                $slot = $idx - $start
+                $c.Location = New-Object System.Drawing.Point(0, ($slot * 119))
+                $c.Visible = $true
+            }
+            else {
+                $c.Visible = $false
+            }
+        }
+        $lblPageNum5.Text = "P$([char]0x00E1)g. $($script:CurrentPage5 + 1)/$totalPages"
+        $btnPrevPage5.Enabled = ($script:CurrentPage5 -gt 0)
+        $btnNextPage5.Enabled = (($script:CurrentPage5 + 1) -lt $totalPages)
+    }
+
+    $btnPrevPage5.Add_Click({ $script:CurrentPage5--; & $renderPage5 })
+    $btnNextPage5.Add_Click({ $script:CurrentPage5++; & $renderPage5 })
 
     $setToggleStyle5 = {
         param($Btn, [bool]$IsSelected)
@@ -3110,7 +3672,6 @@ function Show-DriverBackupGUI {
         }
     }
 
-    $script:DefRealTimeDisabled5 = $false
     $script:DefCpuLimited5 = $false
     $script:HibEnabled5 = $false
     $script:FastBootEnabled5 = $false
@@ -3119,51 +3680,70 @@ function Show-DriverBackupGUI {
         # 1. Energia
         $activeScheme = ""
         try { $activeScheme = (powercfg -getactivescheme) -join " " } catch {}
-        $isBal = ($activeScheme -match "381b4222-f694-41f0-9685-ff5bb260df2e")
-        $isHigh = ($activeScheme -match "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c")
-        $isUlt = ($activeScheme -match "e9a42b02-d5df-448d-aa00-03f14749eb61")
+        $activePlanName = if ($activeScheme -match '\(([^)]+)\)') { $matches[1].Trim() } else { "Personalizado" }
+        $isBal  = ($activeScheme -match "381b4222-f694-41f0-9685-ff5bb260df2e" -or $activePlanName -match "(?i)Equilibrado|Balanced")
+        $isHigh = ($activeScheme -match "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c" -or $activePlanName -match "(?i)Alto desempenho|High performance")
+        $isUlt  = ($activeScheme -match "e9a42b02-d5df-448d-aa00-03f14749eb61" -or $activePlanName -match "(?i)Desempenho M|Ultimate")
         & $setToggleStyle5 -Btn $btnPowBal5  -IsSelected $isBal
         & $setToggleStyle5 -Btn $btnPowHigh5 -IsSelected $isHigh
         & $setToggleStyle5 -Btn $btnPowUlt5  -IsSelected $isUlt
-        $lblPowerState5.Text = if ($isUlt) { "Atual: Desempenho M$([char]0x00E1)ximo" }
-        elseif ($isHigh) { "Atual: Alto Desempenho" }
-        elseif ($isBal) { "Atual: Equilibrado" }
-        else { "Atual: Personalizado" }
+        $lblPowerState5.Text = "Atual: $activePlanName"
 
-        # 2. Windows Update
-        $noAuto = $null; $deferF = $null
-        try { $noAuto = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" -Name "NoAutoUpdate" -ErrorAction SilentlyContinue).NoAutoUpdate } catch {}
-        try { $deferF = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" -Name "DeferFeatureUpdatesPeriodInDays" -ErrorAction SilentlyContinue).DeferFeatureUpdatesPeriodInDays } catch {}
-        $updMode = if ($noAuto -eq 1) { "Disable" } elseif ($deferF -ge 30) { "Security" } else { "Default" }
-        & $setToggleStyle5 -Btn $btnUpdDef5 -IsSelected ($updMode -eq "Default")
-        & $setToggleStyle5 -Btn $btnUpdSec5 -IsSelected ($updMode -eq "Security")
-        & $setToggleStyle5 -Btn $btnUpdDis5 -IsSelected ($updMode -eq "Disable")
-        $lblUpdState5.Text = switch ($updMode) {
-            "Disable" { "Pol$([char]0x00ED)tica: Desativado" }
-            "Security" { "Pol$([char]0x00ED)tica: Apenas Seguran$([char]0x00E7)a" }
-            default { "Pol$([char]0x00ED)tica: Padr$([char]0x00E3)o do Windows" }
+        # 2. Windows Update (Status real do servico wuauserv + Pausa)
+        $wuSvc = Get-Service -Name "wuauserv" -ErrorAction SilentlyContinue
+        $wuStartTxt = if (-not $wuSvc) { "Ausente" } else {
+            switch ("$($wuSvc.StartType)") {
+                "Automatic" { "Autom$([char]0x00E1)tico" }
+                "Manual"    { "Manual" }
+                "Disabled"  { "Desativado" }
+                default     { "$($wuSvc.StartType)" }
+            }
         }
-
-        # 3. Defender
-        $tamper = $false; $rtDisabled = $false; $cpuLim = 50
+        $pauseEndStr = $null
         try {
-            $mp = Get-MpComputerStatus -ErrorAction Stop
-            $tamper = [bool]$mp.IsTamperProtected
-            $rtDisabled = (-not [bool]$mp.RealTimeProtectionEnabled)
+            $uxReg = Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings" -ErrorAction SilentlyContinue
+            if ($uxReg -and $uxReg.PauseUpdatesExpiryTime) {
+                $dtPause = [datetime]::Parse($uxReg.PauseUpdatesExpiryTime)
+                if ($dtPause -gt (Get-Date)) { $pauseEndStr = $dtPause.ToString("dd/MM/yyyy") }
+            }
         }
         catch {}
-        try {
-            $pref = Get-MpPreference -ErrorAction Stop
-            $cpuLim = [int]$pref.ScanAvgCPULoadFactor
+        $isPaused20 = ($null -ne $pauseEndStr)
+        & $setToggleStyle5 -Btn $btnUpdDef5   -IsSelected (-not $isPaused20)
+        & $setToggleStyle5 -Btn $btnUpdPause5 -IsSelected $isPaused20
+        $wuStatusSummary = if ($isPaused20) { "Pausado at$([char]0x00E9) $pauseEndStr" } else { "Ativo (Padr$([char]0x00E3)o)" }
+        $lblUpdState5.Text = "Servi$([char]0x00E7)o: $wuStartTxt  |  $wuStatusSummary"
+        $lblUpdState5.ForeColor = if ($isPaused20) { [System.Drawing.Color]::FromArgb(235, 175, 45) } else { $accentOk }
+
+        # 3. Defender (Diagnostico real)
+        $defSvc = Get-Service -Name "WinDefend" -ErrorAction SilentlyContinue
+        if (-not $defSvc -or $defSvc.Status -ne "Running") {
+            $lblDefState5.Text = "Servi$([char]0x00E7)o Inativo ou Gerenciado por Outro Antiv$([char]0x00ED)rus"
+            $lblDefState5.ForeColor = $fgMuted
+            $btnDefCpu5.Enabled = $false
         }
-        catch {}
-        $script:DefRealTimeDisabled5 = $rtDisabled
-        $script:DefCpuLimited5 = ($cpuLim -gt 0 -and $cpuLim -le 25)
-        $rtTxt = if ($rtDisabled) { "Desativada" } else { "Ativa" }
-        $tpTxt = if ($tamper) { "Ativa" } else { "Inativa" }
-        $lblDefState5.Text = "Tempo Real: $rtTxt  |  Tamper: $tpTxt  |  CPU Scan: $cpuLim%"
-        $btnDefToggle5.Text = if ($rtDisabled) { "Reativar Tempo Real" } else { "Desativar Tempo Real" }
-        $btnDefCpu5.Text = if ($script:DefCpuLimited5) { "Restaurar CPU (50%)" } else { "Limitar CPU (25%)" }
+        else {
+            $btnDefCpu5.Enabled = $true
+            $tamper = $false; $rtActive = $true; $cpuLim = 50; $sigDateStr = "N/D"
+            try {
+                $mp = Get-MpComputerStatus -ErrorAction Stop
+                $tamper = [bool]$mp.IsTamperProtected
+                $rtActive = [bool]$mp.RealTimeProtectionEnabled
+                if ($mp.AntivirusSignatureLastUpdated) { $sigDateStr = ([datetime]$mp.AntivirusSignatureLastUpdated).ToString("dd/MM/yyyy") }
+            }
+            catch {}
+            try {
+                $pref = Get-MpPreference -ErrorAction Stop
+                $cpuLim = [int]$pref.ScanAvgCPULoadFactor
+            }
+            catch {}
+            $script:DefCpuLimited5 = ($cpuLim -gt 0 -and $cpuLim -le 25)
+            $rtTxt = if ($rtActive) { "Ativa" } else { "Desativada" }
+            $tpTxt = if ($tamper) { "Ativa" } else { "Inativa" }
+            $lblDefState5.Text = "Tempo Real: $rtTxt  |  Tamper: $tpTxt  |  Assinaturas: $sigDateStr"
+            $lblDefState5.ForeColor = if ($rtActive) { $accentOk } else { [System.Drawing.Color]::FromArgb(235, 75, 75) }
+            $btnDefCpu5.Text = if ($script:DefCpuLimited5) { "Restaurar CPU Scan (50%)" } else { "Limitar CPU Scan (25%)" }
+        }
 
         # 4. Hibernacao & Fast Startup
         $script:HibEnabled5 = (Test-Path -LiteralPath "$($env:SystemDrive)\hiberfil.sys")
@@ -3175,73 +3755,101 @@ function Show-DriverBackupGUI {
         $lblExtraState5.Text = "Hiberna$([char]0x00E7)$([char]0x00E3)o: $hibStr  |  Inic. R$([char]0x00E1)pida: $fbStr"
         $btnHib5.Text = if ($script:HibEnabled5) { "Desativar Hiberna$([char]0x00E7)$([char]0x00E3)o" } else { "Ativar Hiberna$([char]0x00E7)$([char]0x00E3)o" }
         $btnFastBoot5.Text = if ($script:FastBootEnabled5) { "Desativar Inicializa$([char]0x00E7)$([char]0x00E3)o R$([char]0x00E1)pida" } else { "Ativar Inicializa$([char]0x00E7)$([char]0x00E3)o R$([char]0x00E1)pida" }
+
+        # 5. UAC (Controle de Conta de Usuario)
+        $uacPrompt = 5; $uacEnable = 1
+        try {
+            $uacReg = Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -ErrorAction SilentlyContinue
+            if ($null -ne $uacReg.ConsentPromptBehaviorAdmin) { $uacPrompt = [int]$uacReg.ConsentPromptBehaviorAdmin }
+            if ($null -ne $uacReg.EnableLUA) { $uacEnable = [int]$uacReg.EnableLUA }
+        }
+        catch {}
+        $uacIsOn = ($uacEnable -eq 1 -and $uacPrompt -ne 0)
+        & $setToggleStyle5 -Btn $btnUacOn5  -IsSelected $uacIsOn
+        & $setToggleStyle5 -Btn $btnUacOff5 -IsSelected (-not $uacIsOn)
+        $lblUacState5.Text = if ($uacIsOn) { "Status: Ativo (Padr$([char]0x00E3)o)" } else { "Status: Silencioso (Nunca Notificar)" }
+        $lblUacState5.ForeColor = if ($uacIsOn) { $accentOk } else { [System.Drawing.Color]::FromArgb(235, 175, 45) }
     }
 
     $activatePowerPlan5 = {
-        param([string]$PlanName, [string]$Guid)
-        $list = powercfg -list
-        if ($list -notmatch $Guid) {
-            powercfg -duplicatescheme $Guid | Out-Null
+        param([string]$PlanName, [string]$Guid, [string]$AltPattern)
+        $guidRx = '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+        $list = @(powercfg -list)
+        $targetGuid = $null
+
+        $matchDirect = $list | Where-Object { $_ -match $Guid } | Select-Object -First 1
+        if ($matchDirect) {
+            $targetGuid = $Guid
         }
-        powercfg -setactive $Guid | Out-Null
-        & $refreshSystem5
-        $lblStatus5.Text = "Plano de energia alterado para: $PlanName."
+        else {
+            $matchByName = $list | Where-Object { $_ -match $AltPattern } | Select-Object -First 1
+            if ($matchByName) {
+                $targetGuid = [regex]::Match($matchByName, $guidRx).Value
+            }
+            else {
+                $dupOut = (powercfg -duplicatescheme $Guid 2>&1) -join " "
+                if ($dupOut -match $guidRx) {
+                    $targetGuid = [regex]::Match($dupOut, $guidRx).Value
+                }
+                else {
+                    $dupCur = (powercfg -duplicatescheme SCHEME_CURRENT 2>&1) -join " "
+                    if ($dupCur -match $guidRx) {
+                        $targetGuid = [regex]::Match($dupCur, $guidRx).Value
+                        powercfg -changename $targetGuid $PlanName | Out-Null
+                    }
+                }
+            }
+        }
+
+        if ($targetGuid) {
+            powercfg -setactive $targetGuid | Out-Null
+            & $refreshSystem5
+            $lblStatus5.Text = "Plano de energia alterado para: $PlanName."
+        }
+        else {
+            $lblStatus5.Text = "N$([char]0x00E3)o foi poss$([char]0x00ED)vel ativar '$PlanName' neste perfil de energia."
+        }
     }
 
-    $btnPowBal5.Add_Click({ & $activatePowerPlan5 -PlanName "Equilibrado" -Guid "381b4222-f694-41f0-9685-ff5bb260df2e" })
-    $btnPowHigh5.Add_Click({ & $activatePowerPlan5 -PlanName "Alto Desempenho" -Guid "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c" })
-    $btnPowUlt5.Add_Click({ & $activatePowerPlan5 -PlanName "Desempenho M$([char]0x00E1)ximo" -Guid "e9a42b02-d5df-448d-aa00-03f14749eb61" })
+    $btnPowBal5.Add_Click({ & $activatePowerPlan5 -PlanName "Equilibrado" -Guid "381b4222-f694-41f0-9685-ff5bb260df2e" -AltPattern "(?i)Equilibrado|Balanced" })
+    $btnPowHigh5.Add_Click({ & $activatePowerPlan5 -PlanName "Alto Desempenho" -Guid "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c" -AltPattern "(?i)Alto desempenho|High performance" })
+    $btnPowUlt5.Add_Click({ & $activatePowerPlan5 -PlanName "Desempenho M$([char]0x00E1)ximo" -Guid "e9a42b02-d5df-448d-aa00-03f14749eb61" -AltPattern "(?i)Desempenho M|Ultimate" })
 
     $btnUpdDef5.Add_Click({
             reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" /v "NoAutoUpdate" /f 2>$null | Out-Null
             reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" /v "AUOptions" /f 2>$null | Out-Null
-            reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" /v "DeferFeatureUpdatesPeriodInDays" /f 2>$null | Out-Null
-            reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" /v "DeferQualityUpdatesPeriodInDays" /f 2>$null | Out-Null
+            $uxKey = "HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
+            foreach ($vName in @("PauseUpdatesStartTime","PauseUpdatesExpiryTime","PauseFeatureUpdatesStartTime","PauseFeatureUpdatesEndTime","PauseQualityUpdatesStartTime","PauseQualityUpdatesEndTime")) {
+                reg delete $uxKey /v $vName /f 2>$null | Out-Null
+            }
             Set-Service -Name "wuauserv" -StartupType Manual -ErrorAction SilentlyContinue
-            Start-Service -Name "wuauserv" -ErrorAction SilentlyContinue
             & $refreshSystem5
-            $lblStatus5.Text = "Windows Update restaurado para o padr$([char]0x00E3)o."
-        })
-
-    $btnUpdSec5.Add_Click({
-            reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" /v "NoAutoUpdate" /f 2>$null | Out-Null
-            reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" /v "DeferFeatureUpdates" /t REG_DWORD /d 1 /f | Out-Null
-            reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" /v "DeferFeatureUpdatesPeriodInDays" /t REG_DWORD /d 365 /f | Out-Null
-            reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" /v "DeferQualityUpdates" /t REG_DWORD /d 1 /f | Out-Null
-            reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" /v "DeferQualityUpdatesPeriodInDays" /t REG_DWORD /d 4 /f | Out-Null
-            & $refreshSystem5
-            $lblStatus5.Text = "Windows Update configurado para Apenas Seguran$([char]0x00E7)a (adiamento de recursos)."
-        })
-
-    $btnUpdDis5.Add_Click({
-            reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" /v "NoAutoUpdate" /t REG_DWORD /d 1 /f | Out-Null
-            reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" /v "AUOptions" /t REG_DWORD /d 1 /f | Out-Null
-            Stop-Service -Name "wuauserv" -Force -ErrorAction SilentlyContinue
-            Set-Service -Name "wuauserv" -StartupType Disabled -ErrorAction SilentlyContinue
-            & $refreshSystem5
-            $lblStatus5.Text = "Windows Update desativado."
-        })
-
-    $btnUpdCheck5.Add_Click({
-            Start-Process "ms-settings:windowsupdate-action"
-            $lblStatus5.Text = "Tela do Windows Update aberta para verifica$([char]0x00E7)$([char]0x00E3)o."
+            $lblStatus5.Text = "Windows Update restaurado para o padr$([char]0x00E3)o (pausa removida)."
         })
 
     $btnUpdPause5.Add_Click({
-            reg add "HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings" /v "FlightSettingsMaxPauseDays" /t REG_DWORD /d 7300 /f | Out-Null
-            $lblStatus5.Text = "Limite de pausa do Windows Update estendido para 20 anos (7300 dias)."
+            $uxKey = "HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
+            $nowUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            $endUtc = (Get-Date).AddYears(20).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            reg add $uxKey /v "FlightSettingsMaxPauseDays" /t REG_DWORD /d 7300 /f | Out-Null
+            reg add $uxKey /v "PauseUpdatesStartTime" /t REG_SZ /d $nowUtc /f | Out-Null
+            reg add $uxKey /v "PauseUpdatesExpiryTime" /t REG_SZ /d $endUtc /f | Out-Null
+            reg add $uxKey /v "PauseFeatureUpdatesStartTime" /t REG_SZ /d $nowUtc /f | Out-Null
+            reg add $uxKey /v "PauseFeatureUpdatesEndTime" /t REG_SZ /d $endUtc /f | Out-Null
+            reg add $uxKey /v "PauseQualityUpdatesStartTime" /t REG_SZ /d $nowUtc /f | Out-Null
+            reg add $uxKey /v "PauseQualityUpdatesEndTime" /t REG_SZ /d $endUtc /f | Out-Null
+            & $refreshSystem5
+            $lblStatus5.Text = "Pausa oficial de 20 anos aplicada com sucesso!"
         })
 
-    $btnDefToggle5.Add_Click({
-            try {
-                $newVal = (-not $script:DefRealTimeDisabled5)
-                Set-MpPreference -DisableRealtimeMonitoring $newVal -ErrorAction Stop
-                & $refreshSystem5
-                $lblStatus5.Text = if ($newVal) { "Prote$([char]0x00E7)$([char]0x00E3)o em Tempo Real desativada." } else { "Prote$([char]0x00E7)$([char]0x00E3)o em Tempo Real reativada." }
-            }
-            catch {
-                $lblStatus5.Text = "Bloqueado pelo Tamper Protection. Abra 'Seguran$([char]0x00E7)a do Win' para desativar."
-            }
+    $btnUpdOpen5.Add_Click({
+            Start-Process "ms-settings:windowsupdate"
+            $lblStatus5.Text = "Tela oficial do Windows Update aberta."
+        })
+
+    $btnDefOpen5.Add_Click({
+            Start-Process "windowsdefender://threatsettings"
+            $lblStatus5.Text = "Configura$([char]0x00E7)$([char]0x00F5)es de Prote$([char]0x00E7)$([char]0x00E3)o contra V$([char]0x00ED)rus abertas."
         })
 
     $btnDefCpu5.Add_Click({
@@ -3254,21 +3862,6 @@ function Show-DriverBackupGUI {
             catch {
                 $lblStatus5.Text = "Erro ao ajustar CPU do Defender: $($_.Exception.Message)"
             }
-        })
-
-    $btnDefScan5.Add_Click({
-            try {
-                Start-Process powershell.exe -ArgumentList @("-NoProfile", "-Command", "Write-Host 'Iniciando Varredura Rapida do Windows Defender...' -ForegroundColor Cyan; Start-MpScan -ScanType QuickScan; Write-Host 'Varredura concluida!' -ForegroundColor Green; Pause")
-                $lblStatus5.Text = "Varredura r$([char]0x00E1)pida iniciada em nova janela do PowerShell."
-            }
-            catch {
-                $lblStatus5.Text = "Erro ao iniciar varredura."
-            }
-        })
-
-    $btnDefOpen5.Add_Click({
-            Start-Process "windowsdefender:"
-            $lblStatus5.Text = "Seguran$([char]0x00E7)a do Windows aberta."
         })
 
     $btnHib5.Add_Click({
@@ -3288,8 +3881,9 @@ function Show-DriverBackupGUI {
             $lblStatus5.Text = "Criando Ponto de Restaura$([char]0x00E7)$([char]0x00E3)o... Aguarde..."
             $form.Refresh()
             try {
+                reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" /v "SystemRestorePointCreationFrequency" /t REG_DWORD /d 0 /f | Out-Null
                 Enable-ComputerRestore -Drive $env:SystemDrive -ErrorAction SilentlyContinue
-                Checkpoint-Computer -Description "CLI-DriverBackup-Manual" -RestorePointType "MODIFY_SETTINGS" -ErrorAction Stop
+                Checkpoint-Computer -Description "CLI-Master-Win-Manual" -RestorePointType "MODIFY_SETTINGS" -ErrorAction Stop
                 $lblStatus5.Text = "Ponto de Restaura$([char]0x00E7)$([char]0x00E3)o criado com sucesso!"
             }
             catch {
@@ -3297,12 +3891,66 @@ function Show-DriverBackupGUI {
             }
         })
 
+    $btnUacOn5.Add_Click({
+            $uacKey = "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+            reg add $uacKey /v "EnableLUA" /t REG_DWORD /d 1 /f | Out-Null
+            reg add $uacKey /v "ConsentPromptBehaviorAdmin" /t REG_DWORD /d 5 /f | Out-Null
+            reg add $uacKey /v "PromptOnSecureDesktop" /t REG_DWORD /d 1 /f | Out-Null
+            & $refreshSystem5
+            $lblStatus5.Text = "UAC restaurado para o padr$([char]0x00E3)o recomendado."
+        })
+
+    $btnUacOff5.Add_Click({
+            $uacKey = "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+            reg add $uacKey /v "EnableLUA" /t REG_DWORD /d 1 /f | Out-Null
+            reg add $uacKey /v "ConsentPromptBehaviorAdmin" /t REG_DWORD /d 0 /f | Out-Null
+            reg add $uacKey /v "PromptOnSecureDesktop" /t REG_DWORD /d 0 /f | Out-Null
+            & $refreshSystem5
+            $lblStatus5.Text = "UAC configurado para modo silencioso (nunca notificar)."
+        })
+
+    $btnCleanTemp5.Add_Click({
+            $lblStatus5.Text = "Limpando arquivos tempor$([char]0x00E1)rios... Aguarde..."
+            $form.Refresh()
+            $freedBytes = 0
+            $targets = @($env:TEMP, "$env:SystemRoot\Temp", "$env:SystemRoot\SoftwareDistribution\Download")
+            foreach ($dir in $targets) {
+                if (Test-Path -LiteralPath $dir) {
+                    $items = @(Get-ChildItem -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue)
+                    foreach ($it in $items) {
+                        if (-not $it.PSIsContainer) {
+                            $sz = $it.Length
+                            try { Remove-Item -LiteralPath $it.FullName -Force -ErrorAction Stop; $freedBytes += $sz } catch {}
+                        }
+                    }
+                    Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer } | ForEach-Object {
+                        try { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+                    }
+                }
+            }
+            $freedMB = [math]::Round(($freedBytes / 1MB), 1)
+            $lblStatus5.Text = "Limpeza conclu$([char]0x00ED)da! $freedMB MB liberados."
+        })
+
+    $btnSfc5.Add_Click({
+            Start-Process powershell.exe -ArgumentList @("-NoProfile", "-NoExit", "-Command", "Write-Host 'Executando sfc /scannow...' -ForegroundColor Cyan; sfc /scannow; Write-Host ''; Write-Host 'Verificacao concluida!' -ForegroundColor Green")
+            $lblStatus5.Text = "Verificador de Arquivos do Sistema (SFC) iniciado em nova janela."
+        })
+
+    $btnDism5.Add_Click({
+            Start-Process powershell.exe -ArgumentList @("-NoProfile", "-NoExit", "-Command", "Write-Host 'Executando DISM /Online /Cleanup-Image /RestoreHealth...' -ForegroundColor Cyan; DISM /Online /Cleanup-Image /RestoreHealth; Write-Host ''; Write-Host 'Reparo DISM concluido!' -ForegroundColor Green")
+            $lblStatus5.Text = "Reparo de Imagem (DISM) iniciado em nova janela."
+        })
+
     $btnRefresh5.Add_Click({
             & $refreshSystem5
+            & $refreshLicense5
             $lblStatus5.Text = "Status do sistema atualizado."
         })
 
     & $refreshSystem5
+    & $refreshLicense5
+    & $renderPage5
 
     # ==========================================================================
     # ABA 6: HARDWARE (INVENTARIO, TEMPO REAL, SENSORES VIA DLL E ESTRESSE CPU)
@@ -4057,7 +4705,9 @@ function Show-DriverBackupGUI {
         param($inv)
         $script:HwInv6 = $inv
 
-        $l1Txt = if ($inv.Cpu.L1CacheKB -gt 0) { "$($inv.Cpu.L1CacheKB) KB" } else { "-" }
+        $l1Txt = if ($inv.Cpu.L1CacheKB -gt 0) { "$($inv.Cpu.L1CacheKB) KB" } else { "N/D" }
+        $l2Txt = if ($inv.Cpu.L2CacheKB -gt 0) { "$($inv.Cpu.L2CacheKB) KB" } else { "N/D" }
+        $l3Txt = if ($inv.Cpu.L3CacheKB -gt 0) { "$($inv.Cpu.L3CacheKB) KB" } else { "N/A (N$([char]0x00E3)o possui)" }
         $txtHwCpu.Text = @(
             "=== PROCESSADOR (CPU) ===",
             "",
@@ -4069,8 +4719,8 @@ function Show-DriverBackupGUI {
             "Threads L$([char]0x00F3)gicas    : $($inv.Cpu.Threads)",
             "Clock Base Nominal : $($inv.Cpu.MaxClockMHz) MHz",
             "Cache L1           : $l1Txt",
-            "Cache L2           : $($inv.Cpu.L2CacheKB) KB",
-            "Cache L3           : $($inv.Cpu.L3CacheKB) KB",
+            "Cache L2           : $l2Txt",
+            "Cache L3           : $l3Txt",
             "",
             "Nota: 'Clock Base Nominal' $([char]0x00E9) o clock de f$([char]0x00E1)brica sem Turbo Boost;",
             "o clock real com Turbo ativo $([char]0x00E9) exibido na barra verde acima."
@@ -4112,6 +4762,7 @@ function Show-DriverBackupGUI {
             $diskLines += "Capacidade         : $($dk.SizeGB) GB"
             $diskLines += "Tipo / Barramento  : $($dk.MediaType)  |  $($dk.BusType)"
             $diskLines += "Firmware / Serial  : $($dk.Firmware)  |  $($dk.Serial)"
+            $diskLines += "Temperatura        : N/D"
             $diskLines += "Sa$([char]0x00FA)de / Status     : $($dk.Health) ($($dk.OpStatus))"
             $diskLines += "------------------------------------------------------------"
         }
@@ -4195,16 +4846,59 @@ function Show-DriverBackupGUI {
             $clkMemTxt = if ($script:HwInv6.Memory.Slots.Count -gt 0) { "$($script:HwInv6.Memory.Slots[0].SpeedMHz) MHz" } else { "-" }
             $lblMemLive6.Text = "RAM em Uso: $($snap.MemUsedGB) / $($script:HwInv6.Memory.TotalGB) GB ($($snap.MemLoadPct)%)  |  Livre: $($snap.MemAvailGB) GB  |  Clock BIOS: $clkMemTxt"
         }
-        if ($Scope -in @("All", "Disk") -and $null -ne $snap.DiskLoadPct) {
-            $dTempExtra = if ($snap.DiskTemps.Count -gt 0) { "  |  $($snap.DiskTemps[0])" } else { "" }
-            $lblDiskLive6.Text = "Tempo Real Disco: Uso $($snap.DiskLoadPct) %  |  Leitura: $($snap.DiskReadMBs) MB/s  |  Grava$([char]0x00E7)$([char]0x00E3)o: $($snap.DiskWriteMBs) MB/s$dTempExtra"
+        if ($Scope -in @("All", "Disk")) {
+            if (-not $script:SysDiskModel6) {
+                try {
+                    $sysLetter = $env:SystemDrive.TrimEnd(':').TrimEnd('\')
+                    $sysPart = Get-Partition -DriveLetter $sysLetter -ErrorAction SilentlyContinue | Select-Object -First 1
+                    if ($sysPart) {
+                        $sysPd = Get-PhysicalDisk -ErrorAction SilentlyContinue | Where-Object { $_.DeviceId -eq "$($sysPart.DiskNumber)" } | Select-Object -First 1
+                        if ($sysPd -and $sysPd.FriendlyName) { $script:SysDiskModel6 = $sysPd.FriendlyName.Trim() }
+                    }
+                }
+                catch {}
+            }
+            $sysTempVal = "N/D"
+            if ($script:SysDiskModel6) {
+                $sysTempEntry = $snap.DiskTemps | Where-Object { $_ -like "*$($script:SysDiskModel6)*" } | Select-Object -First 1
+                if ($sysTempEntry) {
+                    $sysTempVal = ($sysTempEntry -replace '^.*?:\s*', '').Trim()
+                }
+            }
+            $dTempExtra = "  |  Temp: $sysTempVal"
+
+            if ($null -ne $snap.DiskLoadPct) {
+                $lblDiskLive6.Text = "Tempo Real Disco: Uso $($snap.DiskLoadPct) %  |  Leitura: $($snap.DiskReadMBs) MB/s  |  Grava$([char]0x00E7)$([char]0x00E3)o: $($snap.DiskWriteMBs) MB/s$dTempExtra"
+            }
+            else {
+                $lblDiskLive6.Text = "Tempo Real Disco: Temp: $sysTempVal"
+            }
+
+            if ($script:HwInv6 -and $script:HwInv6.Disks.Count -gt 0) {
+                $dLines = @("=== UNIDADES DE ARMAZENAMENTO (DISCOS / SSDs) ===", "")
+                foreach ($dk in $script:HwInv6.Disks) {
+                    $tMatch = $snap.DiskTemps | Where-Object { $_ -like "*$($dk.Model)*" } | Select-Object -First 1
+                    $tValStr = if ($tMatch) { ($tMatch -replace '^.*?:\s*', '').Trim() } else { "N/D" }
+                    $dLines += "Modelo             : $($dk.Model)"
+                    $dLines += "Capacidade         : $($dk.SizeGB) GB"
+                    $dLines += "Tipo / Barramento  : $($dk.MediaType)  |  $($dk.BusType)"
+                    $dLines += "Firmware / Serial  : $($dk.Firmware)  |  $($dk.Serial)"
+                    $dLines += "Temperatura        : $tValStr"
+                    $dLines += "Sa$([char]0x00FA)de / Status     : $($dk.Health) ($($dk.OpStatus))"
+                    $dLines += "------------------------------------------------------------"
+                }
+                $newDiskTxt = $dLines -join "`r`n"
+                if ($txtHwDisk.Text -ne $newDiskTxt) {
+                    $txtHwDisk.Text = $newDiskTxt
+                }
+            }
         }
 
         if ($script:SensorEngine6 -and $script:SensorEngine6.Available) {
-            $tStr = if ($null -ne $snap.CpuTemp) { "$($snap.CpuTemp) $([char]0x00B0)C" } else { "-- $([char]0x00B0)C" }
+            $tStr = if ($null -ne $snap.CpuTemp) { "$($snap.CpuTemp) $([char]0x00B0)C" } else { "N/D" }
             $uStr = if ($null -ne $snap.CpuLoadPct) { if ($null -ne $snap.CpuUtilPct) { "$($snap.CpuLoadPct) % (Win: $($snap.CpuUtilPct) %)" } else { "$($snap.CpuLoadPct) %" } } else { "-- %" }
             $cStr = if ($null -ne $snap.CpuClockMHz) { "$($snap.CpuClockMHz) MHz" } else { "-- MHz" }
-            $vStr = if ($null -ne $snap.CpuVoltage) { "$($snap.CpuVoltage) V" } else { "-- V" }
+            $vStr = if ($null -ne $snap.CpuVoltage) { "$($snap.CpuVoltage) V" } else { "N/D" }
             $pStr = if ($null -ne $snap.CpuPowerW) { "$($snap.CpuPowerW) W" } else { "N/D" }
 
             if ($Scope -in @("All", "Cpu")) {
@@ -4225,6 +4919,10 @@ function Show-DriverBackupGUI {
                     $lblCpuTempLive6.ForeColor = if ($snap.CpuTemp -ge 85) { [System.Drawing.Color]::FromArgb(235, 75, 75) } elseif ($snap.CpuTemp -ge 72) { [System.Drawing.Color]::FromArgb(235, 175, 45) } else { $accentOk }
                     if ($null -eq $script:PeakCpuTemp6 -or $snap.CpuTemp -gt $script:PeakCpuTemp6) { $script:PeakCpuTemp6 = $snap.CpuTemp }
                     $lblCpuMaxLive6.Text = "Pico M$([char]0x00E1)x.: $($script:PeakCpuTemp6) $([char]0x00B0)C"
+                }
+                else {
+                    $lblCpuTempLive6.Text = "Temp. CPU: N/D"
+                    $lblCpuTempLive6.ForeColor = $fgMuted
                 }
                 if ($null -ne $snap.CpuLoadPct) { $lblCpuLoadLive6.Text = if ($null -ne $snap.CpuUtilPct) { "Uso CPU: $($snap.CpuLoadPct) % (Win: $($snap.CpuUtilPct) %)" } else { "Uso CPU: $($snap.CpuLoadPct) %" } }
                 $lblCpuVoltLive6.Text = "VCore: $vStr  |  $pStr"
@@ -4333,7 +5031,7 @@ function Show-DriverBackupGUI {
             $lblStatus6.Text = "Estresse de CPU encerrado."
         })
 
-    $btnRefreshHw6.Add_Click({ & $loadHardwareData6 })
+    $btnRefreshHw6.Add_Click({ $script:LastDiskSmartRead = $null; & $loadHardwareData6 })
 
     $btnExportHw6.Add_Click({
             if (-not $script:HwInitialized6) { & $loadHardwareData6 }
@@ -4471,6 +5169,27 @@ function Show-DriverBackupGUI {
             $btnStart1.Enabled = $false
             $txtOut1.Text = "Clique em 'Carregar Lista de Drivers' ou acesse a aba Restaurar Drivers."
         })
+    $form.Add_FormClosing({
+        $closeBox = New-Object System.Windows.Forms.Form
+        $closeBox.Text = "$($script:ToolName)"
+        $closeBox.Size = New-Object System.Drawing.Size(410, 115)
+        $closeBox.FormBorderStyle = "FixedDialog"
+        $closeBox.ControlBox = $false
+        $closeBox.StartPosition = "Manual"
+        $closeBox.Location = New-Object System.Drawing.Point(($form.Location.X + [int](($form.Width - 410) / 2)), ($form.Location.Y + [int](($form.Height - 115) / 2)))
+        $closeBox.BackColor = $bgCard
+        $closeBox.TopMost = $true
+        $closeBox.Add_HandleCreated({ if ($isDark) { try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($closeBox.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {} } })
+        $closeBox.Add_Paint({ param($s, $e); $pen = New-Object System.Drawing.Pen($accent, 2); $e.Graphics.DrawRectangle($pen, 1, 1, ($s.ClientSize.Width - 3), ($s.ClientSize.Height - 3)); $pen.Dispose() })
+        $lblClose = New-Object System.Windows.Forms.Label
+        $lblClose.Text = "Encerrando sensores e limpando arquivos tempor$([char]0x00E1)rios..."
+        $lblClose.Font = $fontSec; $lblClose.ForeColor = $fgText; $lblClose.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+        $lblClose.Location = New-Object System.Drawing.Point(15, 22); $lblClose.Size = New-Object System.Drawing.Size(375, 36)
+        $closeBox.Controls.Add($lblClose)
+        $closeBox.Show($form)
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 1500
+    })
 
     $form.Add_FormClosed({
             try { if ($sensorTimer6) { $sensorTimer6.Stop() } } catch {}

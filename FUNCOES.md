@@ -8,12 +8,13 @@ Este documento detalha todas as funcionalidades disponíveis nas **6 abas** do [
 - **Janela Principal (`920 x 744`)**: Interface WinForms nativa com borda contínua adaptável ao tema, cabeçalho com detecção de Sistema Operacional/Build/Arquitetura/Fabricante/Modelo, badge de privilégio (`Administrador [OK]`) e seletor de tema (**Automático**, **Escuro** e **Claro**).
 - **Modos de Execução**:
   - **Local**: Detecta `$PSCommandPath` e consome recursos locais (`scripts\`, `apps\`, `libs\`, `tools\`).
-  - **Remoto (`irm ... | iex`)**: Exibe feedback visual de carregamento adaptado ao tema ativo, carrega DLLs em memória via NuGet (com limpeza automática de temporários) e busca perfis `.ps1`, listas de apps e utilitários portáteis diretamente do repositório GitHub.
+  - **Remoto (`irm ... | iex`)**: Exibe janela de carregamento adaptada ao tema ativo, carrega DLLs em memória via NuGet (com limpeza automática de temporários) e busca perfis `.ps1`, listas de apps e utilitários portáteis diretamente do repositório GitHub.
+- **Encerramento Limpo**: Ao fechar a janela principal, exibe aviso visual e encerra automaticamente sensores ativos (`LibreHardwareMonitorLib`), workers de estresse e processos/pastas temporárias de ferramentas portáteis (`CPU-Z`, `GPU-Z` e `CrystalDiskInfo`).
 
 ---
 
 ## 1. Aba **Backup**
-- Carregamento assíncrono de drivers de terceiros instalados no Windows via `Get-WindowsDriver -Online` (usando Runspace em segundo plano para não travar a janela).
+- **Carregamento Sob Demanda e Assíncrono**: Botão **Carregar Lista de Drivers** que consulta os drivers de terceiros instalados no Windows via `Get-WindowsDriver -Online` usando Runspace em segundo plano (sem travar a interface).
 - Classificação automática por categoria (`Vídeo`, `Rede`, `Áudio`, `Bluetooth`, `Outros`) com botões **Marcar Todos** e **Desmarcar Todos** respeitando o filtro ativo.
 - Perfis de nome de pasta (`Detectar automaticamente`, `Windows 11`, `Windows 10`, `Personalizado...`) e detecção automática de unidades locais e removíveis (priorizando unidades diferentes de `C:\`).
 - Alerta pré-formatação caso o destino esteja na unidade do sistema (`C:\`) e proteção contra sobrescrita de backups existentes (*Atualizar/Sobrescrever*, *Criar nova pasta numerada `_2`* ou *Cancelar*).
@@ -31,7 +32,7 @@ Este documento detalha todas as funcionalidades disponíveis nas **6 abas** do [
 ## 3. Aba **Otimização** (Perfis Modulares `.ps1` + Debloat Modular de Apps + MAS)
 
 > [!NOTE]
-> Controles exclusivos de **Energia** (Equilibrado, Alto Desempenho, Desempenho Máximo, Hibernação, Inicialização Rápida), **Windows Update** (Padrão, Apenas Segurança, Desativar, Pausa 20 anos) e **Windows Defender** (Tempo Real, Limitar CPU, Varredura Rápida) ficam dedicados na **[5. Aba Sistema](#5-aba-sistema)**.
+> Controles de **Atalhos Rápidos**, **Windows Update**, **Windows Defender**, **Hibernação/Fast Startup/Restauração**, **UAC**, **Manutenção/Reparo (SFC/DISM)**, **Planos de Energia** e **Licença/Chaves do Windows** ficam dedicados na **[5. Aba Sistema](#5-aba-sistema)**.
 
 ### Arquitetura Modular de Perfis (`scripts/*.ps1`)
 A aba Otimização lê dinamicamente os arquivos `.ps1` da pasta **`scripts/`**:
@@ -48,7 +49,7 @@ A aba Otimização lê dinamicamente os arquivos `.ps1` da pasta **`scripts/`**:
 As duas listas de remoção de aplicativos são carregadas dinamicamente a partir da pasta **`apps/`** (localmente ou via GitHub no Modo Remoto):
 - **`apps/microsoft-apps.ps1`**: Lista de aplicativos nativos da Microsoft.
 - **`apps/terceiros-apps.ps1`**: Lista de aplicativos de terceiros e bloatwares OEM.
-- **Compatibilidade Direta com WinScript**: Basta colar o script exportado do WinScript dentro desses arquivos; o parser extrai automaticamente todos os padrões (`$debloatIds` ou `$packages`), formata nomes amigáveis na janela **Escolher Apps...** e ignora prompts de reinicialização embutidos no arquivo exportado.
+- **Compatibilidade Direta com WinScript**: Basta colar o script exportado do WinScript dentro desses arquivos; o parser extrai automaticamente todos os padrões (`$debloatIds` ou `$packages`) e formata nomes amigáveis na janela **Escolher Apps...**.
 
 ### Controles da Interface (Aba 3)
 1. **Barra Superior**:
@@ -64,7 +65,7 @@ As duas listas de remoção de aplicativos são carregadas dinamicamente a parti
    - **Remover Apps de Terceiros / OEM**: Checkbox + botão `Escolher Apps...` para seleção individual.
    - **Executar MAS (Ativação Win/Office)**: Executa `irm https://get.activated.win | iex` **sempre após** o perfil `.ps1` e a remoção de apps.
    - **Reiniciar Windows Explorer ao finalizar**: Desmarcado por padrão; quando marcado, reinicia o `explorer.exe` como última etapa antes do resumo final.
-   - **Executar no PowerShell**: Gera `%TEMP%\CLI-Master-Win-Otimizacao.ps1` injetando automaticamente as funções auxiliares do WinScript, abre uma nova janela dedicada (`powershell.exe -NoProfile -ExecutionPolicy Bypass -File ...`), pausa no final para revisão do log e fecha a janela automaticamente ao pressionar `Enter`.
+   - **Executar no PowerShell**: Gera `%TEMP%\CLI-Master-Win-Otimizacao.ps1` injetando automaticamente as funções auxiliares do WinScript e abre uma nova janela dedicada (`powershell.exe -NoProfile -NoExit -ExecutionPolicy Bypass -File ...`) pausando no final para revisão do log.
 
 ### Funções Auxiliares Embutidas (Disponíveis para os Perfis `.ps1`)
 Todo script `.ps1` executado pela aba Otimização já tem acesso nativo às seguintes funções:
@@ -77,42 +78,55 @@ Todo script `.ps1` executado pela aba Otimização já tem acesso nativo às seg
 
 ---
 
-## 4. Aba **Interface** (10 ajustes reversíveis)
-Todos os itens leem o estado atual do Registro e permitem alternar entre **Ativo** e **Padrão** com 1 clique (além dos botões globais **Reiniciar Explorer** e **Atualizar Status**):
+## 4. Aba **Interface** (Até 13 ajustes reversíveis paginados)
+Painel paginado (**7 itens por página** com navegação `< Anterior` / `Próxima >`) que filtra automaticamente recursos exclusivos do Windows 11 (`Build >= 22000`) quando executado no Windows 10. Todos os itens leem o estado atual do Registro e permitem alternar entre **Ativo** e **Padrão** com 1 clique (além dos botões globais **Reiniciar Explorer** e **Atualizar Status**):
 
-| ID | Recurso | O que faz | Estados |
-| :--- | :--- | :--- | :--- |
-| `darkmode` | **Modo Escuro (Apps e Sistema)** | Alterna entre o tema escuro e o tema claro para aplicativos e barra de tarefas. | `Escuro` / `Claro` |
-| `classicmenu` | **Menu de Contexto Clássico (Windows 10)** | No Windows 11, alterna entre o menu completo clássico e o menu moderno reduzido. | `Clássico (Win10)` / `Padrão (Win11)` |
-| `photoviewer` | **Visualizador de Fotos Clássico** | Habilita o Visualizador de Fotos clássico do Windows na lista 'Abrir com' (via `PhotoViewer.dll`). | `Ativo` / `Padrão` |
-| `filextensions` | **Mostrar Extensões de Arquivos** | Exibe extensões conhecidas (`.exe`, `.pdf`, `.jpg`, `.txt`) no Explorador de Arquivos. | `Visíveis` / `Ocultas` |
-| `endtask` | **Botão 'Finalizar Tarefa' na Barra** | Adiciona 'Finalizar Tarefa' ao clicar com o botão direito em apps na barra de tarefas. | `Ativo` / `Padrão` |
-| `hiddenfiles` | **Mostrar Arquivos e Pastas Ocultas** | Exibe arquivos e pastas ocultas (como `AppData` e `ProgramData`) no Explorer. | `Visíveis` / `Ocultos` |
-| `taskbarleft` | **Barra de Tarefas à Esquerda (Win11)** | Alinha os ícones da barra de tarefas à esquerda (estilo Windows 10) ou ao centro. | `Esquerda` / `Centro` |
-| `recentapps` | **Ocultar Apps Recentes no Iniciar** | Remove a seção 'Adicionados recentemente' no Menu Iniciar. | `Ocultos` / `Visíveis` |
-| `settingshome` | **Ocultar Página Inicial das Configurações** | Remove a aba 'Início' (com recomendações) das Configurações do Windows 11. | `Oculta` / `Visível` |
-| `homegallery` | **Remover Início e Galeria do Explorer** | Oculta Início e Galeria do painel esquerdo e abre direto em 'Este Computador'. | `Removidos` / `Padrão` |
+| ID | Recurso | Compatibilidade | O que faz | Estados |
+| :--- | :--- | :--- | :--- | :--- |
+| `darkmode` | **Modo Escuro (Apps e Sistema)** | Win 10 / 11 | Alterna entre o tema escuro e o tema claro para aplicativos e barra de tarefas. | `Escuro` / `Claro` |
+| `classicmenu` | **Menu de Contexto Clássico (Windows 10)** | Win 11 | Alterna entre o menu completo clássico e o menu moderno reduzido. | `Clássico (Win10)` / `Padrão (Win11)` |
+| `photoviewer` | **Visualizador de Fotos Clássico** | Win 10 / 11 | Habilita o Visualizador de Fotos clássico do Windows na lista 'Abrir com' (via `PhotoViewer.dll`). | `Ativo` / `Padrão` |
+| `filextensions` | **Mostrar Extensões de Arquivos** | Win 10 / 11 | Exibe extensões conhecidas (`.exe`, `.pdf`, `.jpg`, `.txt`) no Explorador de Arquivos. | `Visíveis` / `Ocultas` |
+| `endtask` | **Botão 'Finalizar Tarefa' na Barra** | Win 11 | Adiciona 'Finalizar Tarefa' ao clicar com o botão direito em apps na barra de tarefas. | `Ativo` / `Padrão` |
+| `hiddenfiles` | **Mostrar Arquivos e Pastas Ocultas** | Win 10 / 11 | Exibe arquivos e pastas ocultas (como `AppData` e `ProgramData`) no Explorer. | `Visíveis` / `Ocultos` |
+| `taskbarleft` | **Barra de Tarefas à Esquerda (Win11)** | Win 11 | Alinha os ícones da barra de tarefas à esquerda (estilo Windows 10) ou ao centro. | `Esquerda` / `Centro` |
+| `recentapps` | **Ocultar Apps Recentes no Iniciar** | Win 11 | Remove a seção 'Adicionados recentemente' no Menu Iniciar. | `Ocultos` / `Visíveis` |
+| `settingshome` | **Ocultar Página Inicial das Configurações** | Win 11 | Remove a aba 'Início' (com recomendações) das Configurações do Windows 11. | `Oculta` / `Visível` |
+| `desktopicons` | **Ícones na Área de Trabalho (Este Computador e Usuário)** | Win 10 / 11 | Exibe ou oculta os ícones clássicos 'Este Computador' e 'Pasta do Usuário' na Área de Trabalho. | `Visíveis` / `Ocultos` |
+| `hidesearch` | **Ocultar Pesquisa na Barra de Tarefas** | Win 10 / 11 | Oculta a caixa ou ícone de pesquisa na barra de tarefas para liberar espaço. | `Oculta` / `Visível` |
+| `hidetaskview` | **Ocultar Botão 'Visão de Tarefas' na Barra** | Win 10 / 11 | Remove o ícone de múltiplas áreas de trabalho da barra de tarefas. | `Oculto` / `Visível` |
+| `homegallery` | **Remover Início e Galeria do Explorer** *(Win 11)* / **Abrir Explorer em 'Este Computador' (Sem Recentes)** *(Win 10)* | Win 10 / 11 | Oculta Início/Galeria (Win 11) ou arquivos/pastas recentes (Win 10) e abre direto em 'Este Computador'. | `Ativo` / `Padrão` |
 
 ---
 
-## 5. Aba **Sistema**
-Painel de controle direto (lê o estado atual do Windows e aplica/reverte imediatamente):
+## 5. Aba **Sistema** (8 Cards Paginados — Win 10 / Win 11)
+Painel de controle direto dividido em **2 páginas (4 cards por página)** com navegação `< Anterior` / `Próxima >` e botão **Atualizar Status do Sistema**:
 
-1. **Plano de Energia**: Alterna entre *Equilibrado (Balanced)*, *Alto Desempenho* e *Desempenho Máximo (Ultimate)* via `powercfg` (duplicando o esquema automaticamente caso esteja oculto).
-2. **Política do Windows Update**: Alterna entre *Padrão do Windows*, *Apenas Segurança* (adia atualizações de recursos por 365 dias e qualidade por 4 dias) e *Desativar Updates* (`NoAutoUpdate = 1` + serviço `wuauserv` desativado), além de atalhos para *Verificar Atualizações* (`ms-settings:windowsupdate-action`) e *Liberar Pausa de 20 Anos* (`7300` dias).
-3. **Windows Defender**: Exibe status de Proteção em Tempo Real, Tamper Protection e limite de CPU; permite alternar *Tempo Real* (quando Tamper Protection estiver inativo), *Limitar CPU (25% / 50%)*, iniciar *Varredura Rápida* em nova janela do PowerShell e abrir a *Segurança do Windows*.
-4. **Hibernação, Fast Startup e Restauração**: Alterna Hibernação (`powercfg -h on/off`), Inicialização Rápida (`HiberbootEnabled`) e cria Ponto de Restauração manual com 1 clique.
+### Página 1
+1. **Atalhos Rápidos de Manutenção**: Botões de acesso direto com 1 clique para **Serviços** (`services.msc`), **Painel de Controle** (`control.exe`), **Dispositivos** (`devmgmt.msc`), **Pasta Temp** (`%TEMP%`) e **Editor de Registro** (`regedit.exe`).
+2. **Política do Windows Update**: Exibe o status real do serviço `wuauserv` e permite alternar entre **Padrão do Windows (Ativo)**, **Pausar por 20 Anos (2046)** (configurando `FlightSettingsMaxPauseDays = 7300` e datas de pausa oficiais) ou **Abrir Windows Update** (`ms-settings:windowsupdate`).
+3. **Windows Defender (Diagnóstico Real e Atalhos)**: Exibe o estado real de **Proteção em Tempo Real**, **Tamper Protection** e data das **Assinaturas**; oferece atalho direto para **Abrir Proteção contra Vírus** (`windowsdefender://threatsettings`) e alternância do limite de CPU da varredura (**Limitar CPU Scan 25%** / **Restaurar CPU Scan 50%**).
+4. **Hibernação, Inicialização Rápida e Restauração**: Lê o estado atual e alterna **Hibernação** (`powercfg -h on/off`), **Inicialização Rápida** (`HiberbootEnabled`) e cria **Ponto de Restauração** manual (`CLI-Master-Win-Manual`) removendo a trava de frequência de 24 horas do Windows.
+
+### Página 2
+5. **Controle de Conta de Usuário (UAC)**: Lê `EnableLUA` e `ConsentPromptBehaviorAdmin` para alternar entre **Ativar (Padrão Recomendado)** e **Silenciar Avisos (Pós-Formatação)** (modo nunca notificar para agilizar instalações em bancada).
+6. **Manutenção e Reparo Rápido do Windows**:
+   - **Limpar Arquivos Temporários**: Remove arquivos e subpastas de `%TEMP%`, `C:\Windows\Temp` e `C:\Windows\SoftwareDistribution\Download`, exibindo o total em MB liberado.
+   - **Verificar Sistema (SFC)**: Executa `sfc /scannow` em uma nova janela dedicada do PowerShell.
+   - **Reparar Imagem (DISM)**: Executa `DISM /Online /Cleanup-Image /RestoreHealth` em uma nova janela dedicada do PowerShell.
+7. **Plano de Energia do Windows**: Detecta o esquema ativo e alterna entre **Equilibrado (Balanced)**, **Alto Desempenho** e **Desempenho Máximo (Ultimate)** via `powercfg` (duplicando o esquema automaticamente caso esteja oculto).
+8. **Chave de Ativação e Licença do Windows**: Consulta `SoftwareLicensingProduct`, `SoftwareLicensingService` (`OA3xOriginalProductKey`) e decodifica `DigitalProductId` do Registro para exibir o status e canal da licença (Retail, OEM, Volume, etc.), permitindo copiar com 1 clique a **Chave BIOS (OEM)** e a **Chave do Sistema**.
 
 ---
 
 ## 6. Aba **Hardware** (Diagnóstico + Tempo Real + Sensores + Estresse)
-Carrega o inventário via CIM/WMI em segundo plano (com sobreposição completa de carregamento até a primeira leitura dos sensores em tempo real) e inicializa o motor `LibreHardwareMonitorLib.dll` + `HidSharp.dll` (local via `libs\` ou em memória via NuGet):
+Carrega o inventário via CIM/WMI em segundo plano (com sobreposição completa de carregamento até a primeira leitura dos sensores) e inicializa o motor `LibreHardwareMonitorLib.dll` + `HidSharp.dll` (local via `libs\` ou em memória via NuGet):
 
 1. **CPU**: Uso atual (%) via sensor e contador do Windows (`% Processor Utility`), clock médio real (MHz), temperatura, VCore e potência (W) em tempo real, além de modelo, socket, núcleos/threads, clock base, caches L1/L2/L3 e botão **Abrir CPU-Z (CPU / Placa-Mãe / RAM)** — extrai `tools\Diag-CPU.zip` (ou baixa do GitHub no Modo Remoto) para `%TEMP%\CLI-Master-DiagCPU`, abre `cpuz_x64.exe`/`cpuz_x32.exe` e limpa tudo ao fechar o programa.
 2. **Placa-Mãe**: Modelo do sistema, fabricante/produto/serial da placa-mãe e fabricante/versão/data da BIOS.
 3. **Memória**: Uso de RAM em tempo real (GB e %) e seletor individual por pente/slot SMBIOS (capacidade, geração DDR, clock configurado/nominal, clock real do barramento, tensão, fabricante, Part Number e Serial).
 4. **GPU**: Uso da GPU (%), temperatura, clock do núcleo e VRAM dedicada/compartilhada usada em tempo real, além de modelo, VRAM total, versão/data do driver, resolução/taxa de atualização e botão **Abrir GPU-Z (Detalhes da Placa de Vídeo)** — extrai `tools\Diag-GPU.zip` (ou baixa do GitHub no Modo Remoto) para `%TEMP%\CLI-Master-DiagGPU`, abre `Diag-GPU.exe` e limpa tudo ao fechar o programa.
-5. **Discos**: Uso (%), leitura/gravação em MB/s e temperatura em tempo real, inventário de unidades físicas (modelo, capacidade, tipo/barramento NVMe/SATA, firmware, serial e saúde) e botão **Abrir CrystalDiskInfo (S.M.A.R.T. Completo)** — extrai `tools\CrystalDiskInfo.zip` (ou baixa do GitHub no Modo Remoto) para `%TEMP%\CLI-Master-CrystalDiskInfo`, abre `DiskInfo64.exe`/`DiskInfo32.exe` e limpa tudo ao fechar a ferramenta.
+5. **Discos**: Uso (%), leitura/gravação em MB/s e temperatura em tempo real (via sensores e fallback S.M.A.R.T. `Get-StorageReliabilityCounter`), inventário de unidades físicas (modelo, capacidade, tipo/barramento NVMe/SATA, firmware, serial e saúde) e botão **Abrir CrystalDiskInfo (S.M.A.R.T. Completo)** — extrai `tools\CrystalDiskInfo.zip` (ou baixa do GitHub no Modo Remoto) para `%TEMP%\CLI-Master-CrystalDiskInfo`, abre `DiskInfo64.exe`/`DiskInfo32.exe` e limpa tudo ao fechar a ferramenta.
 6. **Sensores/Estresse**:
    - Painel consolidado de sensores (temperatura atual e pico máximo da CPU, uso, VCore/potência, GPU, discos e RPM das ventoinhas).
    - **Teste de Estresse de CPU** multi-runspace com modos **Multi-Thread (100%)**, **Multi-Thread (50%)** e **Single-Thread (1 Thread)**, cronômetro ao vivo e **Trava térmica automática (`92°C`)** ativada por padrão (interrompe o teste caso a CPU permaneça em `>= 92°C` por 2 leituras consecutivas / ~3s).
