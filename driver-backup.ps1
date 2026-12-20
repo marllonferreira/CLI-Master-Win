@@ -1761,13 +1761,19 @@ function Get-HardwareSensorsSnapshot {
         return $snap
     }
 
-    $cpuCoreTemps = @()
-    $cpuClocks = @()
+    $cpuCoreTemps = New-Object 'System.Collections.Generic.List[double]'
+    $cpuClocks = New-Object 'System.Collections.Generic.List[double]'
+    $nowSnapDt = Get-Date
+    $allowStorageSensorPoll = ($Scope -eq "Disk") -or ($null -eq $script:LastLhmStoragePoll) -or ((($nowSnapDt - $script:LastLhmStoragePoll).TotalSeconds) -ge 15)
+    if ($allowStorageSensorPoll -and $Scope -in @("All", "Disk")) {
+        $script:LastLhmStoragePoll = $nowSnapDt
+        $script:CachedLhmDiskTemps = @()
+    }
 
     $visitHw = {
         param($hw)
         $tName = "$($hw.HardwareType)"
-        $needUpdate = ($Scope -eq "All") -or ($Scope -eq "Cpu" -and $tName -eq "Cpu") -or ($Scope -eq "Memory" -and $tName -eq "Memory") -or ($Scope -eq "Gpu" -and $tName -like "Gpu*") -or ($Scope -eq "Disk" -and $tName -eq "Storage")
+        $needUpdate = ($Scope -eq "All" -and ($tName -ne "Storage" -or $allowStorageSensorPoll)) -or ($Scope -eq "Cpu" -and ($tName -eq "Cpu" -or $tName -eq "Motherboard" -or $tName -eq "SuperIO")) -or ($Scope -eq "Memory" -and $tName -eq "Memory") -or ($Scope -eq "Gpu" -and $tName -like "Gpu*") -or ($Scope -eq "Disk" -and $tName -eq "Storage")
         if (-not $needUpdate) { return }
         try { $hw.Update() } catch {}
         foreach ($s in $hw.Sensors) {
@@ -1778,15 +1784,15 @@ function Get-HardwareSensorsSnapshot {
 
             if ($tName -eq "Cpu") {
                 if ($sType -eq "Temperature") {
-                    if ($sName -notmatch "Distance to TjMax") {
+                    if ($sName -notmatch "Distance to TjMax" -and $val -gt 0 -and $val -lt 125) {
                         if ($sName -match "Package|Tctl|Tdie") {
                             $snap.CpuTemp = [math]::Round($val, 1)
                         }
                         elseif ($sName -eq "Core Max" -and $null -eq $snap.CpuTemp) {
                             $snap.CpuTemp = [math]::Round($val, 1)
                         }
-                        elseif ($sName -match "^CPU Core #\d+$|^Core #\d+$") {
-                            $cpuCoreTemps += $val
+                        elseif ($sName -match "Core") {
+                            [void]$cpuCoreTemps.Add($val)
                         }
                     }
                 }
@@ -1801,7 +1807,7 @@ function Get-HardwareSensorsSnapshot {
                     $snap.CpuPowerW = [math]::Round($val, 1)
                 }
                 elseif ($sType -eq "Clock" -and $sName -match "Core" -and $val -gt 0) {
-                    $cpuClocks += $val
+                    [void]$cpuClocks.Add($val)
                 }
                 elseif ($sType -eq "Load" -and $sName -eq "CPU Total") {
                     $snap.CpuLoadPct = [math]::Round($val, 1)
@@ -1829,7 +1835,7 @@ function Get-HardwareSensorsSnapshot {
             }
             elseif ($tName -eq "Storage") {
                 if ($sType -eq "Temperature" -and $sName -notmatch "Warning|Critical|Sensor 2|#2") {
-                    $snap.DiskTemps += "$($hw.Name): $([math]::Round($val, 0))$([char]0x00B0)C"
+                    $script:CachedLhmDiskTemps += "$($hw.Name): $([math]::Round($val, 0))$([char]0x00B0)C"
                 }
             }
 
@@ -1843,6 +1849,9 @@ function Get-HardwareSensorsSnapshot {
     foreach ($hw in $Engine.Computer.Hardware) { & $visitHw $hw }
 
     if ($Scope -in @("All", "Disk")) {
+        if ($script:CachedLhmDiskTemps) {
+            $snap.DiskTemps += $script:CachedLhmDiskTemps
+        }
         $nowDt = Get-Date
         $needSmartRefresh = ($null -eq $script:LastDiskSmartRead) -or ((($nowDt - $script:LastDiskSmartRead).TotalSeconds) -ge 15)
         if ($needSmartRefresh) {
@@ -1879,39 +1888,58 @@ function Get-HardwareSensorsSnapshot {
     }
 
     if ($Scope -in @("All", "Cpu")) {
+        if ($null -eq $snap.CpuLoadPct -and $null -ne $snap.CpuUtilPct) {
+            $snap.CpuLoadPct = [math]::Min(100, [math]::Round($snap.CpuUtilPct, 1))
+        }
         if ($null -eq $snap.CpuTemp -and $cpuCoreTemps.Count -gt 0) {
             $snap.CpuTemp = [math]::Round((($cpuCoreTemps | Measure-Object -Maximum).Maximum), 1)
         }
         if ($null -eq $snap.CpuTemp) {
-            try {
-                $tzList = @(Get-CimInstance -Namespace "root\wmi" -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue)
-                $validTz = @()
-                foreach ($tz in $tzList) {
-                    if ($tz.CurrentTemperature) {
-                        $c = [math]::Round((([double]$tz.CurrentTemperature - 2732) / 10.0), 1)
-                        if ($c -ge 10 -and $c -le 115) { $validTz += $c }
+            $needAcpiRefresh = ($null -eq $script:LastAcpiTempRead) -or ((($nowSnapDt - $script:LastAcpiTempRead).TotalSeconds) -ge 15)
+            if ($needAcpiRefresh) {
+                $script:LastAcpiTempRead = $nowSnapDt
+                $script:CachedAcpiCpuTemp = $null
+                try {
+                    $tzList = @(Get-CimInstance -Namespace "root\wmi" -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue)
+                    $validTz = @()
+                    foreach ($tz in $tzList) {
+                        if ($tz.CurrentTemperature -and [int]$tz.CurrentTemperature -ne 3000) {
+                            $c = [math]::Round((([double]$tz.CurrentTemperature - 2732) / 10.0), 1)
+                            if ($c -ge 10 -and $c -le 115 -and $c -ne 26.8) { $validTz += $c }
+                        }
+                    }
+                    if ($validTz.Count -gt 0) {
+                        $script:CachedAcpiCpuTemp = ($validTz | Measure-Object -Maximum).Maximum
                     }
                 }
-                if ($validTz.Count -gt 0) {
-                    $snap.CpuTemp = ($validTz | Measure-Object -Maximum).Maximum
-                }
+                catch {}
             }
-            catch {}
+            if ($null -ne $script:CachedAcpiCpuTemp) {
+                $snap.CpuTemp = $script:CachedAcpiCpuTemp
+            }
         }
         if ($cpuClocks.Count -gt 0) {
             $snap.CpuClockMHz = [math]::Round((($cpuClocks | Measure-Object -Average).Average), 0)
         }
         else {
-            try {
-                $pPerf = Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'" -ErrorAction SilentlyContinue
-                if (-not $script:BaseCpuMHz) {
-                    $script:BaseCpuMHz = [int](Get-CimInstance -ClassName Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1).MaxClockSpeed
+            $needClockRefresh = ($null -eq $script:LastWmiClockRead) -or ((($nowSnapDt - $script:LastWmiClockRead).TotalSeconds) -ge 15)
+            if ($needClockRefresh) {
+                $script:LastWmiClockRead = $nowSnapDt
+                $script:CachedWmiCpuClock = $null
+                try {
+                    $pPerf = Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'" -ErrorAction SilentlyContinue
+                    if (-not $script:BaseCpuMHz) {
+                        $script:BaseCpuMHz = [int](Get-CimInstance -ClassName Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1).MaxClockSpeed
+                    }
+                    if ($pPerf -and $pPerf.PercentProcessorPerformance -gt 0 -and $script:BaseCpuMHz -gt 0) {
+                        $script:CachedWmiCpuClock = [math]::Round(($script:BaseCpuMHz * ($pPerf.PercentProcessorPerformance / 100.0)), 0)
+                    }
                 }
-                if ($pPerf -and $pPerf.PercentProcessorPerformance -gt 0 -and $script:BaseCpuMHz -gt 0) {
-                    $snap.CpuClockMHz = [math]::Round(($script:BaseCpuMHz * ($pPerf.PercentProcessorPerformance / 100.0)), 0)
-                }
+                catch {}
             }
-            catch {}
+            if ($null -ne $script:CachedWmiCpuClock) {
+                $snap.CpuClockMHz = $script:CachedWmiCpuClock
+            }
         }
     }
     return $snap
@@ -2939,7 +2967,7 @@ function Show-DriverBackupGUI {
             $sel3p = @(); if ($chk3pApps3.Checked) { foreach ($a in $all3pApps3) { if ($script:Selected3pMap3[$a.Pattern]) { $sel3p += $a.Pattern } } }
             if (-not $selProf -and $selMs.Count -eq 0 -and $sel3p.Count -eq 0 -and -not $chkMas3.Checked) { [System.Windows.Forms.MessageBox]::Show("Selecione um perfil ou marque alguma op$([char]0x00E7)$([char]0x00E3)o inferior.", "Aviso", "OK", "Warning") | Out-Null; return }
             $resp = [System.Windows.Forms.MessageBox]::Show("O perfil selecionado e as op$([char]0x00E7)$([char]0x00F5)es marcadas ser$([char]0x00E3)o executados em uma nova janela do PowerShell.`r`n`r`nDeseja continuar?", "Confirmar Execu$([char]0x00E7)$([char]0x00E3)o", "YesNo", "Question"); if ($resp -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-            try { $tempOpt = New-OptimizationScriptFile -ProfileContent $profContent -ProfileTitle $profTitle -SelectedMsApps $selMs -MsCommandBody $appLists3.MicrosoftScript -Selected3pApps $sel3p -TpCommandBody $appLists3.ThirdPartyScript -RunMas $chkMas3.Checked -RestartExplorer $chkRestartExp3.Checked; Start-Process powershell.exe -ArgumentList @("-NoProfile", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", "`"$tempOpt`""); $lblStatus3.Text = "Nova janela do PowerShell iniciada!" } catch { [System.Windows.Forms.MessageBox]::Show("Erro ao iniciar execu$([char]0x00E7)$([char]0x00E3)o: $($_.Exception.Message)", "Erro", "OK", "Error") | Out-Null }
+            try { $tempOpt = New-OptimizationScriptFile -ProfileContent $profContent -ProfileTitle $profTitle -SelectedMsApps $selMs -MsCommandBody $appLists3.MicrosoftScript -Selected3pApps $sel3p -TpCommandBody $appLists3.ThirdPartyScript -RunMas $chkMas3.Checked -RestartExplorer $chkRestartExp3.Checked; Start-Process powershell.exe -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$tempOpt`""); $lblStatus3.Text = "Nova janela do PowerShell iniciada!" } catch { [System.Windows.Forms.MessageBox]::Show("Erro ao iniciar execu$([char]0x00E7)$([char]0x00E3)o: $($_.Exception.Message)", "Erro", "OK", "Error") | Out-Null }
         })
     & $updateAppsUi3
 
@@ -4705,15 +4733,28 @@ function Show-DriverBackupGUI {
         param($inv)
         $script:HwInv6 = $inv
 
+        $cpuBrandTxt = if ($inv.Cpu.Manufacturer -match "Intel" -or $inv.Cpu.Name -match "Intel") { "Intel" }
+        elseif ($inv.Cpu.Manufacturer -match "AMD" -or $inv.Cpu.Name -match "AMD|Ryzen|Athlon|FX-") { "AMD" }
+        elseif ($inv.Cpu.Manufacturer -match "Qualcomm|ARM" -or $inv.Cpu.Architecture -match "ARM") { "ARM / Qualcomm" }
+        else { $inv.Cpu.Manufacturer }
+
+        $archCleanTxt = switch -Regex ($inv.Cpu.Architecture) {
+            "^(?i)AMD64$" { "x64 (64 bits)" }
+            "^(?i)x86$"   { "x86 (32 bits)" }
+            "^(?i)ARM64$" { "ARM64 (64 bits)" }
+            default       { $inv.Cpu.Architecture }
+        }
+
         $l1Txt = if ($inv.Cpu.L1CacheKB -gt 0) { "$($inv.Cpu.L1CacheKB) KB" } else { "N/D" }
         $l2Txt = if ($inv.Cpu.L2CacheKB -gt 0) { "$($inv.Cpu.L2CacheKB) KB" } else { "N/D" }
         $l3Txt = if ($inv.Cpu.L3CacheKB -gt 0) { "$($inv.Cpu.L3CacheKB) KB" } else { "N/A (N$([char]0x00E3)o possui)" }
         $txtHwCpu.Text = @(
             "=== PROCESSADOR (CPU) ===",
             "",
+            "Processador        : $cpuBrandTxt",
             "Modelo             : $($inv.Cpu.Name)",
             "Fabricante         : $($inv.Cpu.Manufacturer)",
-            "Arquitetura        : $($inv.Cpu.Architecture)",
+            "Arquitetura        : $archCleanTxt",
             "Socket (Placa)     : $($inv.Cpu.Socket)",
             "N$([char]0x00FA)cleos F$([char]0x00ED)sicos    : $($inv.Cpu.Cores)",
             "Threads L$([char]0x00F3)gicas    : $($inv.Cpu.Threads)",
@@ -4896,7 +4937,9 @@ function Show-DriverBackupGUI {
 
         if ($script:SensorEngine6 -and $script:SensorEngine6.Available) {
             $tStr = if ($null -ne $snap.CpuTemp) { "$($snap.CpuTemp) $([char]0x00B0)C" } else { "N/D" }
-            $uStr = if ($null -ne $snap.CpuLoadPct) { if ($null -ne $snap.CpuUtilPct) { "$($snap.CpuLoadPct) % (Win: $($snap.CpuUtilPct) %)" } else { "$($snap.CpuLoadPct) %" } } else { "-- %" }
+            $uStr = if ($null -ne $snap.CpuLoadPct) {
+                if ($null -ne $snap.CpuUtilPct -and [math]::Abs($snap.CpuLoadPct - $snap.CpuUtilPct) -ge 0.2) { "$($snap.CpuLoadPct) % (Win: $($snap.CpuUtilPct) %)" } else { "$($snap.CpuLoadPct) %" }
+            } else { "-- %" }
             $cStr = if ($null -ne $snap.CpuClockMHz) { "$($snap.CpuClockMHz) MHz" } else { "-- MHz" }
             $vStr = if ($null -ne $snap.CpuVoltage) { "$($snap.CpuVoltage) V" } else { "N/D" }
             $pStr = if ($null -ne $snap.CpuPowerW) { "$($snap.CpuPowerW) W" } else { "N/D" }
@@ -4924,7 +4967,7 @@ function Show-DriverBackupGUI {
                     $lblCpuTempLive6.Text = "Temp. CPU: N/D"
                     $lblCpuTempLive6.ForeColor = $fgMuted
                 }
-                if ($null -ne $snap.CpuLoadPct) { $lblCpuLoadLive6.Text = if ($null -ne $snap.CpuUtilPct) { "Uso CPU: $($snap.CpuLoadPct) % (Win: $($snap.CpuUtilPct) %)" } else { "Uso CPU: $($snap.CpuLoadPct) %" } }
+                if ($null -ne $snap.CpuLoadPct) { $lblCpuLoadLive6.Text = "Uso CPU: $uStr" }
                 $lblCpuVoltLive6.Text = "VCore: $vStr  |  $pStr"
 
                 $gT = if ($null -ne $snap.GpuTemp) { "$($snap.GpuTemp) $([char]0x00B0)C" } else { "N/D" }
@@ -4938,22 +4981,48 @@ function Show-DriverBackupGUI {
                 if ($lines.Count -eq 0) { $lines += "Aguardando leitura dos sensores..." }
                 $txtSensors6.Text = $lines -join "`r`n"
 
-                if ($script:StressHandle6 -and $chkThermalLimit6.Checked -and $null -ne $snap.CpuTemp -and $snap.CpuTemp -ge 92) {
-                    if ($null -eq $script:ThermalOverTicks6) { $script:ThermalOverTicks6 = 0 }
-                    $script:ThermalOverTicks6++
-                    if ($script:ThermalOverTicks6 -ge 2) {
+                if ($script:StressHandle6 -and $chkThermalLimit6.Checked -and $null -ne $snap.CpuTemp) {
+                    if ($snap.CpuTemp -ge 98) {
+                        if ($null -eq $script:CriticalOverTicks6) { $script:CriticalOverTicks6 = 0 }
+                        $script:CriticalOverTicks6++
+                        if ($script:CriticalOverTicks6 -ge 2) {
+                            $script:CriticalOverTicks6 = 0
+                            $script:ThermalOverTicks6 = 0
+                            Stop-CpuStressWorkers -StressHandle $script:StressHandle6
+                            $script:StressHandle6 = $null
+                            $btnStressStart6.Enabled = $true
+                            & $setStopButtonStyle6 -Running $false
+                            $lblStressTimer6.Text = "PARADO POR TRAVA CR$([char]0x00CD)TICA ($($snap.CpuTemp) $([char]0x00B0)C)"
+                            $lblStressTimer6.ForeColor = [System.Drawing.Color]::FromArgb(235, 75, 75)
+                            $lblStatus6.Text = "Estresse interrompido: temperatura cr$([char]0x00ED)tica >= 98 $([char]0x00B0)C ($($snap.CpuTemp) $([char]0x00B0)C)!"
+                        }
+                    }
+                    elseif ($snap.CpuTemp -ge 92) {
+                        $script:CriticalOverTicks6 = 0
+                        if ($null -eq $script:ThermalOverTicks6) { $script:ThermalOverTicks6 = 0 }
+                        $script:ThermalOverTicks6++
+                        if ($script:ThermalOverTicks6 -ge 10) {
+                            $script:ThermalOverTicks6 = 0
+                            Stop-CpuStressWorkers -StressHandle $script:StressHandle6
+                            $script:StressHandle6 = $null
+                            $btnStressStart6.Enabled = $true
+                            & $setStopButtonStyle6 -Running $false
+                            $lblStressTimer6.Text = "PARADO POR TRAVA T$([char]0x00C9)RMICA ($($snap.CpuTemp) $([char]0x00B0)C)"
+                            $lblStressTimer6.ForeColor = [System.Drawing.Color]::FromArgb(235, 75, 75)
+                            $lblStatus6.Text = "Estresse interrompido: CPU manteve >= 92 $([char]0x00B0)C por 15s ($($snap.CpuTemp) $([char]0x00B0)C)!"
+                        }
+                        else {
+                            $lblStatus6.Text = "Temp alta ($($snap.CpuTemp) $([char]0x00B0)C): aguardando estabiliza$([char]0x00E7)$([char]0x00E3)o ($($script:ThermalOverTicks6)/10)..."
+                        }
+                    }
+                    else {
                         $script:ThermalOverTicks6 = 0
-                        Stop-CpuStressWorkers -StressHandle $script:StressHandle6
-                        $script:StressHandle6 = $null
-                        $btnStressStart6.Enabled = $true
-                        & $setStopButtonStyle6 -Running $false
-                        $lblStressTimer6.Text = "PARADO POR TRAVA T$([char]0x00C9)RMICA ($($snap.CpuTemp) $([char]0x00B0)C)"
-                        $lblStressTimer6.ForeColor = [System.Drawing.Color]::FromArgb(235, 75, 75)
-                        $lblStatus6.Text = "Estresse interrompido: CPU manteve >= 92 $([char]0x00B0)C por 3s ($($snap.CpuTemp) $([char]0x00B0)C)!"
+                        $script:CriticalOverTicks6 = 0
                     }
                 }
                 else {
                     $script:ThermalOverTicks6 = 0
+                    $script:CriticalOverTicks6 = 0
                 }
 
             }
@@ -4963,30 +5032,38 @@ function Show-DriverBackupGUI {
     $sensorTimer6 = New-Object System.Windows.Forms.Timer
     $sensorTimer6.Interval = 1500
     $sensorTimer6.Add_Tick({
-            if (-not $tabPanel6.Visible -and -not $script:StressHandle6) { $sensorTimer6.Stop(); return }
-            if (-not $chkLiveSensors6.Checked -and -not $script:StressHandle6) { $sensorTimer6.Stop(); return }
+            $sensorTimer6.Stop()
+            if (-not $tabPanel6.Visible -and -not $script:StressHandle6) { return }
+            if (-not $chkLiveSensors6.Checked -and -not $script:StressHandle6) { return }
 
-            $scope = if ($script:StressHandle6) {
-                "All"
-            }
-            else {
-                switch ($script:CurrentHwSubTab) {
-                    1 { "Cpu" }
-                    2 { "None" }
-                    3 { "Memory" }
-                    4 { "Gpu" }
-                    5 { "Disk" }
-                    6 { "All" }
-                    default { "None" }
+            try {
+                $scope = if ($script:StressHandle6) {
+                    "All"
+                }
+                else {
+                    switch ($script:CurrentHwSubTab) {
+                        1 { "Cpu" }
+                        2 { "None" }
+                        3 { "Memory" }
+                        4 { "Gpu" }
+                        5 { "Disk" }
+                        6 { "All" }
+                        default { "None" }
+                    }
+                }
+                if ($scope -ne "None") { & $updateLiveView6 -Scope $scope }
+
+                if ($script:StressHandle6 -and $script:StressStartDt6) {
+                    $el = (Get-Date) - $script:StressStartDt6
+                    $tsStr = "{0:mm\:ss}" -f $el
+                    $lblStressTimer6.Text = "Tempo: $tsStr  |  Ativo ($($script:StressHandle6.Threads) thread(s))"
+                    $lblStressTimer6.ForeColor = $accentOk
                 }
             }
-            if ($scope -ne "None") { & $updateLiveView6 -Scope $scope }
-
-            if ($script:StressHandle6 -and $script:StressStartDt6) {
-                $el = (Get-Date) - $script:StressStartDt6
-                $tsStr = "{0:mm\:ss}" -f $el
-                $lblStressTimer6.Text = "Tempo: $tsStr  |  Ativo ($($script:StressHandle6.Threads) thread(s))"
-                $lblStressTimer6.ForeColor = $accentOk
+            finally {
+                if (($tabPanel6.Visible -or $script:StressHandle6) -and ($chkLiveSensors6.Checked -or $script:StressHandle6)) {
+                    $sensorTimer6.Start()
+                }
             }
         })
 
