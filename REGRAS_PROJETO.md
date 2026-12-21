@@ -2,12 +2,12 @@
 
 Este documento registra as regras obrigatórias para qualquer manutenção futura neste repositório (por desenvolvedores ou por IA).
 
-## 1. Codificação e Formato do Script PowerShell (`driver-backup.ps1`)
-- **100% ASCII puro sem BOM**: Todo o arquivo `driver-backup.ps1` (código, strings e comentários) deve conter apenas caracteres ASCII (`0x00–0x7F`), sem BOM (`0xEF 0xBB 0xBF`). Isso garante leitura idêntica tanto no Windows PowerShell 5.1 local quanto na execução remota via `irm ... | iex` (evitando o erro vermelho de caractere `U+FEFF` no início do `iex`).
+## 1. Codificação e Formato do Script PowerShell (`CLI-Master-Win.ps1`)
+- **100% ASCII puro sem BOM**: Todo o arquivo `CLI-Master-Win.ps1` (código, strings e comentários) deve conter apenas caracteres ASCII (`0x00–0x7F`), sem BOM (`0xEF 0xBB 0xBF`). Isso garante leitura idêntica tanto no Windows PowerShell 5.1 local quanto na execução remota via `irm ... | iex` (evitando o erro vermelho de caractere `U+FEFF` no início do `iex`).
 - **Zero caracteres não-ASCII em strings**: Todas as strings exibidas na interface gráfica, caixas de diálogo e arquivos gerados (`info-backup.txt`) devem usar escapes Unicode (`$([char]0xXXXX)`) para letras acentuadas (e `\uXXXX` dentro de regexes). Isso garante 100% de compatibilidade tanto na execução local quanto via `irm ... | iex`.
 
 ## 2. Arquitetura e Execução
-- **Fonte única de verdade**: Toda a lógica e interface gráfica devem residir em um único arquivo principal (`driver-backup.ps1`).
+- **Fonte única de verdade**: Toda a lógica e interface gráfica devem residir em um único arquivo principal (`CLI-Master-Win.ps1`).
 - **Modo Local (Pendrive/Pasta)**: Utilizar o lançador `Iniciar.bat`, que remove eventual bloqueio de internet (`Unblock-File`) e executa com `-ExecutionPolicy Bypass -STA`.
 - **Modo Remoto (Git)**: Executar via `irm "<URL_RAW>" | iex` em um PowerShell aberto como Administrador.
 

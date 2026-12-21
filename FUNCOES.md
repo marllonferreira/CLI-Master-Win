@@ -1,6 +1,6 @@
 # Manual Completo de Funções — CLI Master Win
 
-Este documento detalha todas as funcionalidades disponíveis nas **5 abas principais** do [driver-backup.ps1](driver-backup.ps1) (`v2.1.1`), servindo como guia de referência técnica para uso em bancada e criação de novos perfis modulares.
+Este documento detalha todas as funcionalidades disponíveis nas **5 abas principais** do [CLI-Master-Win.ps1](CLI-Master-Win.ps1) (`v2.2.0`), servindo como guia de referência técnica para uso em bancada e criação de novos perfis modulares.
 
 ---
 
@@ -10,7 +10,7 @@ Este documento detalha todas as funcionalidades disponíveis nas **5 abas princi
   - **Local**: Detecta `$PSCommandPath` e consome recursos locais (`scripts\`, `apps\`, `libs\`, `tools\`).
   - **Remoto (`irm ... | iex`)**: Exibe janela de carregamento adaptada ao tema ativo, carrega DLLs em memória via NuGet (com limpeza automática de temporários) e busca perfis `.ps1`, listas de apps e utilitários portáteis diretamente do repositório GitHub.
 - **Encerramento Limpo**: Ao fechar a janela principal (ou cancelar operações), restaura automaticamente políticas do Windows Update, encerra sensores ativos (`LibreHardwareMonitorLib`), workers de estresse e processos/pastas temporárias de ferramentas portáteis (`CPU-Z`, `GPU-Z` e `CrystalDiskInfo`).
-- **Codificação**: `driver-backup.ps1` é mantido em **100% ASCII puro sem BOM** (acentos via `$([char]0xXXXX)` / `\uXXXX`) para garantir compatibilidade idêntica no Modo Local e no Modo Remoto via `irm ... | iex` (ver [REGRAS_PROJETO.md](REGRAS_PROJETO.md)).
+- **Codificação**: `CLI-Master-Win.ps1` é mantido em **100% ASCII puro sem BOM** (acentos via `$([char]0xXXXX)` / `\uXXXX`) para garantir compatibilidade idêntica no Modo Local e no Modo Remoto via `irm ... | iex` (ver [REGRAS_PROJETO.md](REGRAS_PROJETO.md)).
 
 ---
 

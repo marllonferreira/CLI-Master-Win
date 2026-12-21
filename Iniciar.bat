@@ -1,9 +1,9 @@
 @echo off
 title Iniciando CLI Master Win...
-set "SCRIPT_PATH=%~dp0driver-backup.ps1"
+set "SCRIPT_PATH=%~dp0CLI-Master-Win.ps1"
 if not exist "%SCRIPT_PATH%" (
-    echo [ERRO] Arquivo driver-backup.ps1 nao encontrado na mesma pasta.
-    echo Certifique-se de manter Iniciar.bat e driver-backup.ps1 juntos.
+    echo [ERRO] Arquivo CLI-Master-Win.ps1 nao encontrado na mesma pasta.
+    echo Certifique-se de manter Iniciar.bat e CLI-Master-Win.ps1 juntos.
     pause
     exit /b 1
 )

@@ -9,7 +9,7 @@
 # CONFIGURACOES GLOBAIS E ASSEMBLIES
 # ==============================================================================
 $script:ToolName = "CLI Master Win"
-$script:ToolVersion = "2.1.1"
+$script:ToolVersion = "2.2.0"
 $script:ThemeChoiceIndex = 0
 $script:InitialTabIndex = 1
 $script:RestartGui = $false
@@ -86,13 +86,14 @@ function Test-WindowsDarkMode {
 
 function Request-AdminElevation {
     $mode = Get-ExecutionMode
+    $winDark = Test-WindowsDarkMode
     if ($mode -eq "Local" -and (Test-Path -LiteralPath $PSCommandPath)) {
-        $res = [System.Windows.Forms.MessageBox]::Show(
-            "Privil$([char]0x00E9)gios de Administrador s$([char]0x00E3)o obrigat$([char]0x00F3)rios para gerenciar drivers do sistema.`n`nDeseja reiniciar a ferramenta como Administrador agora?",
-            "$($script:ToolName) - Eleva$([char]0x00E7)$([char]0x00E3)o Necess$([char]0x00E1)ria",
-            [System.Windows.Forms.MessageBoxButtons]::YesNo,
-            [System.Windows.Forms.MessageBoxIcon]::Warning
-        )
+        $res = Show-ThemedMessageBox `
+            -Message "Privil$([char]0x00E9)gios de Administrador s$([char]0x00E3)o obrigat$([char]0x00F3)rios para gerenciar drivers do sistema.`n`nDeseja reiniciar a ferramenta como Administrador agora?" `
+            -Title "$($script:ToolName) - Eleva$([char]0x00E7)$([char]0x00E3)o Necess$([char]0x00E1)ria" `
+            -Buttons "YesNo" `
+            -Icon "Warning" `
+            -IsDark $winDark
         if ($res -eq [System.Windows.Forms.DialogResult]::Yes) {
             try {
                 $argList = "-NoProfile -ExecutionPolicy Bypass -STA -File `"$PSCommandPath`""
@@ -100,22 +101,22 @@ function Request-AdminElevation {
                 exit 0
             }
             catch {
-                [System.Windows.Forms.MessageBox]::Show(
-                    "N$([char]0x00E3)o foi poss$([char]0x00ED)vel elevar automaticamente: $($_.Exception.Message)",
-                    "Erro de Eleva$([char]0x00E7)$([char]0x00E3)o",
-                    [System.Windows.Forms.MessageBoxButtons]::OK,
-                    [System.Windows.Forms.MessageBoxIcon]::Error
-                ) | Out-Null
+                $null = Show-ThemedMessageBox `
+                    -Message "N$([char]0x00E3)o foi poss$([char]0x00ED)vel elevar automaticamente: $($_.Exception.Message)" `
+                    -Title "Erro de Eleva$([char]0x00E7)$([char]0x00E3)o" `
+                    -Buttons "OK" `
+                    -Icon "Error" `
+                    -IsDark $winDark
             }
         }
     }
     else {
-        [System.Windows.Forms.MessageBox]::Show(
-            "Voc$([char]0x00EA) est$([char]0x00E1) executando em modo Remoto (Git / Shell) sem privil$([char]0x00E9)gios de Administrador.`n`nFeche este terminal, abra o PowerShell como Administrador e execute o comando novamente.",
-            "$($script:ToolName) - Administrador Necess$([char]0x00E1)rio",
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Warning
-        ) | Out-Null
+        $null = Show-ThemedMessageBox `
+            -Message "Voc$([char]0x00EA) est$([char]0x00E1) executando em modo Remoto (Git / Shell) sem privil$([char]0x00E9)gios de Administrador.`n`nFeche este terminal, abra o PowerShell como Administrador e execute o comando novamente." `
+            -Title "$($script:ToolName) - Administrador Necess$([char]0x00E1)rio" `
+            -Buttons "OK" `
+            -Icon "Warning" `
+            -IsDark $winDark
     }
 }
 
@@ -230,7 +231,7 @@ function Get-ThirdPartyDrivers {
 function Get-BackupDriversFromFolder {
     <#
     .SYNOPSIS
-        Valida se a pasta (ou subpasta unica imediata) foi criada pelo CLI Driver Backup e lista os .inf.
+        Valida se a pasta (ou subpasta unica imediata) foi criada pelo CLI Master Win e lista os .inf.
     #>
     param([string]$FolderPath)
 
@@ -1413,6 +1414,176 @@ function Show-ScriptCodeModal {
     [void]$dlg.ShowDialog(); $dlg.Dispose()
 }
 
+function Show-ThemedMessageBox {
+    param(
+        [string]$Message,
+        [string]$Title = "CLI Master Win",
+        [string]$Buttons = "OK",
+        [string]$Icon = "Information",
+        [System.Windows.Forms.Form]$Owner = $null,
+        [bool]$IsDark = $true
+    )
+
+    if ($IsDark) {
+        $bgMain = [System.Drawing.Color]::FromArgb(24, 24, 28)
+        $bgCard = [System.Drawing.Color]::FromArgb(36, 36, 42)
+        $bgInput = [System.Drawing.Color]::FromArgb(48, 48, 56)
+        $fgText = [System.Drawing.Color]::FromArgb(242, 242, 247)
+        $fgMuted = [System.Drawing.Color]::FromArgb(195, 195, 210)
+        $borderCol = [System.Drawing.Color]::FromArgb(75, 75, 88)
+        $accent = [System.Drawing.Color]::FromArgb(0, 120, 215)
+        $colOk = [System.Drawing.Color]::FromArgb(52, 199, 122)
+        $colWarn = [System.Drawing.Color]::FromArgb(235, 175, 45)
+        $colErr = [System.Drawing.Color]::FromArgb(235, 95, 95)
+    }
+    else {
+        $bgMain = [System.Drawing.Color]::FromArgb(243, 243, 247)
+        $bgCard = [System.Drawing.Color]::FromArgb(255, 255, 255)
+        $bgInput = [System.Drawing.Color]::FromArgb(248, 248, 252)
+        $fgText = [System.Drawing.Color]::FromArgb(24, 24, 28)
+        $fgMuted = [System.Drawing.Color]::FromArgb(75, 75, 88)
+        $borderCol = [System.Drawing.Color]::FromArgb(200, 200, 212)
+        $accent = [System.Drawing.Color]::FromArgb(0, 103, 192)
+        $colOk = [System.Drawing.Color]::FromArgb(16, 137, 62)
+        $colWarn = [System.Drawing.Color]::FromArgb(196, 120, 0)
+        $colErr = [System.Drawing.Color]::FromArgb(196, 43, 43)
+    }
+
+    $titleColor = switch ($Icon) {
+        "Warning" { $colWarn }
+        "Error" { $colErr }
+        "Question" { $accent }
+        default { $colOk }
+    }
+
+    $fontTitle = New-Object System.Drawing.Font("Segoe UI", 10.5, [System.Drawing.FontStyle]::Bold)
+    $fontBtn = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    $fontBody = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Regular)
+
+    $dlgWidth = 480
+    $cardWidth = $dlgWidth - 48
+    $textWidth = $cardWidth - 28
+    $normMsg = ($Message -replace "`r?`n", "`r`n")
+    $measured = [System.Windows.Forms.TextRenderer]::MeasureText(
+        $normMsg,
+        $fontBody,
+        (New-Object System.Drawing.Size($textWidth, 2000)),
+        [System.Windows.Forms.TextFormatFlags]::WordBreak
+    )
+    $bodyHeight = [Math]::Max(40, ($measured.Height + 10))
+    $cardHeight = 14 + 26 + $bodyHeight + 14
+    $dlgHeight = 14 + $cardHeight + 14 + 34 + 54
+
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = if ([string]::IsNullOrWhiteSpace($Title)) { "$($script:ToolName)" } else { $Title }
+    $dlg.Size = New-Object System.Drawing.Size($dlgWidth, $dlgHeight)
+    $dlg.FormBorderStyle = "FixedDialog"
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.BackColor = $bgMain
+    $dlg.ForeColor = $fgText
+    $dlg.Font = $fontBody
+    if ($Owner -and -not $Owner.IsDisposed) {
+        $dlg.StartPosition = "Manual"
+        $dlg.Location = New-Object System.Drawing.Point(
+            ($Owner.Location.X + [int](($Owner.Width - $dlgWidth) / 2)),
+            ($Owner.Location.Y + [int](($Owner.Height - $dlgHeight) / 2))
+        )
+    }
+    else {
+        $dlg.StartPosition = "CenterScreen"
+    }
+
+    $dlg.Add_HandleCreated({
+            if ($IsDark) {
+                try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($dlg.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
+            }
+        })
+    $dlg.Add_Paint({
+            param($src, $e)
+            $pen = New-Object System.Drawing.Pen($borderCol, 1)
+            $e.Graphics.DrawRectangle($pen, 0, 0, ($src.ClientSize.Width - 1), ($src.ClientSize.Height - 1))
+            $pen.Dispose()
+        })
+
+    $pnlBox = New-Object System.Windows.Forms.Panel
+    $pnlBox.Location = New-Object System.Drawing.Point(16, 14)
+    $pnlBox.Size = New-Object System.Drawing.Size($cardWidth, $cardHeight)
+    $pnlBox.BackColor = $bgCard
+    $dlg.Controls.Add($pnlBox)
+
+    $lblHdr = New-Object System.Windows.Forms.Label
+    $lblHdr.Text = $dlg.Text
+    $lblHdr.Font = $fontTitle
+    $lblHdr.ForeColor = $titleColor
+    $lblHdr.Location = New-Object System.Drawing.Point(14, 12)
+    $lblHdr.Size = New-Object System.Drawing.Size($textWidth, 24)
+    $pnlBox.Controls.Add($lblHdr)
+
+    $lblMsg = New-Object System.Windows.Forms.Label
+    $lblMsg.Text = $normMsg
+    $lblMsg.Font = $fontBody
+    $lblMsg.ForeColor = $fgMuted
+    $lblMsg.Location = New-Object System.Drawing.Point(14, 38)
+    $lblMsg.Size = New-Object System.Drawing.Size($textWidth, $bodyHeight)
+    $pnlBox.Controls.Add($lblMsg)
+
+    $btnY = 14 + $cardHeight + 14
+    $rightX = 16 + $cardWidth
+
+    $newDlgBtn = {
+        param([string]$Text, [System.Windows.Forms.DialogResult]$Result, [int]$X, [int]$W, [bool]$Primary)
+        $b = New-Object System.Windows.Forms.Button
+        $b.Text = $Text
+        $b.DialogResult = $Result
+        $b.Location = New-Object System.Drawing.Point($X, $btnY)
+        $b.Size = New-Object System.Drawing.Size($W, 34)
+        $b.FlatStyle = "Flat"
+        if ($Primary) {
+            $b.BackColor = $accent
+            $b.ForeColor = [System.Drawing.Color]::White
+            $b.Font = $fontBtn
+            $b.FlatAppearance.BorderSize = 0
+        }
+        else {
+            $b.BackColor = $bgInput
+            $b.ForeColor = $fgText
+            $b.Font = $fontBody
+            $b.FlatAppearance.BorderColor = $borderCol
+        }
+        $dlg.Controls.Add($b)
+        return $b
+    }
+
+    switch ($Buttons) {
+        "YesNo" {
+            $btnNo = & $newDlgBtn "N$([char]0x00E3)o" ([System.Windows.Forms.DialogResult]::No) ($rightX - 104) 104 $false
+            $btnYes = & $newDlgBtn "Sim" ([System.Windows.Forms.DialogResult]::Yes) ($rightX - 216) 104 $true
+            $dlg.AcceptButton = $btnYes
+            $dlg.CancelButton = $btnNo
+        }
+        "YesNoCancel" {
+            $btnCancel = & $newDlgBtn "Cancelar" ([System.Windows.Forms.DialogResult]::Cancel) ($rightX - 104) 104 $false
+            $btnNo = & $newDlgBtn "N$([char]0x00E3)o" ([System.Windows.Forms.DialogResult]::No) ($rightX - 216) 104 $false
+            $btnYes = & $newDlgBtn "Sim" ([System.Windows.Forms.DialogResult]::Yes) ($rightX - 328) 104 $true
+            $dlg.AcceptButton = $btnYes
+            $dlg.CancelButton = $btnCancel
+        }
+        default {
+            $btnOk = & $newDlgBtn "OK" ([System.Windows.Forms.DialogResult]::OK) ($rightX - 110) 110 $true
+            $dlg.AcceptButton = $btnOk
+            $dlg.CancelButton = $btnOk
+        }
+    }
+
+    $res = if ($Owner -and -not $Owner.IsDisposed) { $dlg.ShowDialog($Owner) } else { $dlg.ShowDialog() }
+    $dlg.Dispose()
+    $fontTitle.Dispose()
+    $fontBtn.Dispose()
+    $fontBody.Dispose()
+    return $res
+}
+
 function Get-InterfaceTweaksCatalog {
     $curBuild = 0
     try { $curBuild = [int](Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -Name "CurrentBuildNumber" -ErrorAction Stop).CurrentBuildNumber } catch {}
@@ -2303,7 +2474,7 @@ function Stop-CpuStressWorkers {
 # INTERFACE GRAFICA MODERNA (5 ABAS: DRIVERS | OTIMIZACAO | INTERFACE | SISTEMA | HARDWARE)
 # ==============================================================================
 
-function Show-DriverBackupGUI {
+function Show-CliMasterGUI {
     $isAdmin = Test-IsAdministrator
     $sysMeta = Get-SystemMetadata
 
@@ -2790,19 +2961,19 @@ function Show-DriverBackupGUI {
     $btnStart1.Add_Click({
             $selectedDrivers = $script:AllDrivers1 | Where-Object { $script:CheckedMap1[$_.OriginalPath] -eq $true }
             if (-not $selectedDrivers -or @($selectedDrivers).Count -eq 0) {
-                [System.Windows.Forms.MessageBox]::Show("Marque pelo menos um driver para exportar.", "Aviso", "OK", "Information") | Out-Null; return
+                $null = Show-ThemedMessageBox -Message "Marque pelo menos um driver para exportar." -Title "Aviso" -Buttons "OK" -Icon "Information" -Owner $form -IsDark $isDark; return
             }
 
             $destPath = & $getFinalPath1
             $rootDrive = [System.IO.Path]::GetPathRoot($destPath).TrimEnd('\')
             if ($chkWarn1.Checked -and ($rootDrive -ieq $sysDrive)) {
-                $c = [System.Windows.Forms.MessageBox]::Show("O destino '$destPath' est$([char]0x00E1) na unidade do sistema ($sysDrive\). Continuar mesmo assim?", "Aviso Pr$([char]0x00E9)-Formata$([char]0x00E7)$([char]0x00E3)o", "YesNo", "Warning")
+                $c = Show-ThemedMessageBox -Message "O destino '$destPath' est$([char]0x00E1) na unidade do sistema ($sysDrive\). Continuar mesmo assim?" -Title "Aviso Pr$([char]0x00E9)-Formata$([char]0x00E7)$([char]0x00E3)o" -Buttons "YesNo" -Icon "Warning" -Owner $form -IsDark $isDark
                 if ($c -ne "Yes") { return }
             }
 
             if (Test-Path -LiteralPath $destPath) {
                 $msgExist = "J$([char]0x00E1) existe um backup nesta pasta:`n$destPath`n`n[SIM] = Atualizar/Sobrescrever nesta pasta`n[N$([char]0x00C3)O] = Criar nova pasta numerada (ex.: _2)`n[CANCELAR] = Voltar"
-                $ans = [System.Windows.Forms.MessageBox]::Show($msgExist, "Pasta de Backup J$([char]0x00E1) Existe", "YesNoCancel", "Question")
+                $ans = Show-ThemedMessageBox -Message $msgExist -Title "Pasta de Backup J$([char]0x00E1) Existe" -Buttons "YesNoCancel" -Icon "Question" -Owner $form -IsDark $isDark
                 if ($ans -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
                 if ($ans -eq [System.Windows.Forms.DialogResult]::No) {
                     $baseDest = $destPath
@@ -2813,7 +2984,7 @@ function Show-DriverBackupGUI {
             }
 
             try { if (-not (Test-Path -LiteralPath $destPath)) { New-Item -ItemType Directory -Path $destPath -Force | Out-Null } }
-            catch { [System.Windows.Forms.MessageBox]::Show("Erro ao criar pasta: $($_.Exception.Message)", "Erro", "OK", "Error") | Out-Null; return }
+            catch { $null = Show-ThemedMessageBox -Message "Erro ao criar pasta: $($_.Exception.Message)" -Title "Erro" -Buttons "OK" -Icon "Error" -Owner $form -IsDark $isDark; return }
 
             $startTime = Get-Date
             $copied = 0
@@ -2988,6 +3159,14 @@ function Show-DriverBackupGUI {
     $chkRestorePt2.Location = New-Object System.Drawing.Point(428, 348); $chkRestorePt2.AutoSize = $true
     $tabPanel2.Controls.Add($chkRestorePt2)
 
+    $btnExportLog2 = New-Object System.Windows.Forms.Button
+    $btnExportLog2.Text = "Exportar Log"; $btnExportLog2.BackColor = $bgInput; $btnExportLog2.ForeColor = $fgText
+    $btnExportLog2.Font = $fontSec; $btnExportLog2.FlatStyle = "Flat"; $btnExportLog2.FlatAppearance.BorderColor = $borderCol
+    $btnExportLog2.Location = New-Object System.Drawing.Point(732, 340); $btnExportLog2.Size = New-Object System.Drawing.Size(140, 36)
+    $btnExportLog2.Visible = $false
+    $tabPanel2.Controls.Add($btnExportLog2)
+    $script:LastRestoreReport2 = ""
+
     $progBg2 = New-Object System.Windows.Forms.Panel
     $progBg2.Location = New-Object System.Drawing.Point(0, 384); $progBg2.Size = New-Object System.Drawing.Size(872, 8); $progBg2.BackColor = $bgInput
     $tabPanel2.Controls.Add($progBg2)
@@ -3064,7 +3243,7 @@ function Show-DriverBackupGUI {
             if ($fbd.ShowDialog() -eq "OK") {
                 $res = Get-BackupDriversFromFolder -FolderPath $fbd.SelectedPath
                 if (-not $res.Valid) {
-                    [System.Windows.Forms.MessageBox]::Show($res.Reason, "Backup Inv$([char]0x00E1)lido", "OK", "Warning") | Out-Null
+                    $null = Show-ThemedMessageBox -Message $res.Reason -Title "Backup Inv$([char]0x00E1)lido" -Buttons "OK" -Icon "Warning" -Owner $form -IsDark $isDark
                     return
                 }
                 $txtSrc2.Text = $res.ResolvedFolder
@@ -3085,14 +3264,16 @@ function Show-DriverBackupGUI {
             $targetPaths = @(@($script:RestoreDrivers2) | ForEach-Object { $_.FullPath })
         }
         if ($targetPaths.Count -eq 0) {
-            [System.Windows.Forms.MessageBox]::Show("Nenhum pacote de driver dispon$([char]0x00ED)vel para restaura$([char]0x00E7)$([char]0x00E3)o.", "Aviso", "OK", "Information") | Out-Null
+            $null = Show-ThemedMessageBox -Message "Nenhum pacote de driver dispon$([char]0x00ED)vel para restaura$([char]0x00E7)$([char]0x00E3)o." -Title "Aviso" -Buttons "OK" -Icon "Information" -Owner $form -IsDark $isDark
             return
         }
 
-        $c = [System.Windows.Forms.MessageBox]::Show("Confirma a instala$([char]0x00E7)$([char]0x00E3)o de $($targetPaths.Count) pacote(s) de driver no sistema atual?", "Confirmar Restaura$([char]0x00E7)$([char]0x00E3)o", "YesNo", "Question")
+        $c = Show-ThemedMessageBox -Message "Confirma a instala$([char]0x00E7)$([char]0x00E3)o de $($targetPaths.Count) pacote(s) de driver no sistema atual?" -Title "Confirmar Restaura$([char]0x00E7)$([char]0x00E3)o" -Buttons "YesNo" -Icon "Question" -Owner $form -IsDark $isDark
         if ($c -ne "Yes") { return }
 
         $btnRestoreAll.Enabled = $false; $btnRestoreSel.Enabled = $false; $btnBrowse2.Enabled = $false; $chkRestorePt2.Enabled = $false
+        $btnExportLog2.Visible = $false
+        $script:LastRestoreReport2 = ""
         $progFill2.Width = 20
 
         if ($chkRestorePt2.Checked) {
@@ -3105,42 +3286,77 @@ function Show-DriverBackupGUI {
         else {
             $txtOut2.Text = "Restaurando $($targetPaths.Count) pacote(s) de driver via pnputil.exe... Aguarde..."
         }
-        $progFill2.Width = 40
+        $syncLog2 = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+        $syncRawLog2 = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+        $syncHash2 = [hashtable]::Synchronized(@{
+                Total      = $targetPaths.Count
+                Done       = 0
+                ActiveLine = ""
+                LogLines   = $syncLog2
+                RawLines   = $syncRawLog2
+                OkCount    = 0
+                SkipCount  = 0
+                FailCount  = 0
+                NeedReboot = $false
+            })
+        $script:RestoreSync2 = $syncHash2
+        $progFill2.Width = 20
 
         $rs = [runspacefactory]::CreateRunspace()
         $rs.Open()
         $ps = [powershell]::Create()
         $ps.Runspace = $rs
         [void]$ps.AddScript({
-                param([string[]]$Paths)
+                param([string[]]$Paths, $SyncData)
                 $pnpExe = Join-Path $env:SystemRoot "System32\pnputil.exe"
                 if (-not (Test-Path -LiteralPath $pnpExe)) { $pnpExe = "pnputil.exe" }
-                $logs = New-Object System.Collections.Generic.List[string]
-                $lastCode = 0
+                $total = $Paths.Count
+                $idx = 0
                 foreach ($inf in $Paths) {
+                    $idx++
                     $infName = [System.IO.Path]::GetFileName($inf)
-                    [void]$logs.Add(">> Instalando: $infName")
+                    $SyncData.ActiveLine = ">> [$idx/$total] Instalando: $infName... (aguarde)"
+                    [void]$SyncData.RawLines.Add(">> [$idx/$total] Pacote: $infName")
+                    [void]$SyncData.RawLines.Add("   Caminho: $inf")
                     try {
                         $outLines = & $pnpExe /add-driver "$inf" /install 2>&1
                         $code = $LASTEXITCODE
-                        if ($code -ne 0) { $lastCode = $code }
                         foreach ($line in $outLines) {
                             $txtLine = "$line".Trim()
-                            if ($txtLine -ne "") { [void]$logs.Add("   $txtLine") }
+                            if ($txtLine -ne "") {
+                                [void]$SyncData.RawLines.Add("   $txtLine")
+                            }
                         }
-                        [void]$logs.Add("   Status (ExitCode): $code")
+                        [void]$SyncData.RawLines.Add("   ExitCode: $code")
+                        $SyncData.ActiveLine = ""
+                        if ($code -eq 0) {
+                            $SyncData.OkCount = [int]$SyncData.OkCount + 1
+                            [void]$SyncData.LogLines.Add("[$idx/$total] $infName -> Instalado com sucesso")
+                        }
+                        elseif ($code -eq 259) {
+                            $SyncData.SkipCount = [int]$SyncData.SkipCount + 1
+                            [void]$SyncData.LogLines.Add("[$idx/$total] $infName -> J$([char]0x00E1) estava atualizado")
+                        }
+                        elseif ($code -eq 3010) {
+                            $SyncData.OkCount = [int]$SyncData.OkCount + 1
+                            $SyncData.NeedReboot = $true
+                            [void]$SyncData.LogLines.Add("[$idx/$total] $infName -> Instalado (reinicializa$([char]0x00E7)$([char]0x00E3)o necess$([char]0x00E1)ria)")
+                        }
+                        else {
+                            $SyncData.FailCount = [int]$SyncData.FailCount + 1
+                            [void]$SyncData.LogLines.Add("[$idx/$total] $infName -> Falha na instala$([char]0x00E7)$([char]0x00E3)o")
+                        }
                     }
                     catch {
-                        $lastCode = 1
-                        [void]$logs.Add("   Erro: $($_.Exception.Message)")
+                        $SyncData.ActiveLine = ""
+                        $SyncData.FailCount = [int]$SyncData.FailCount + 1
+                        [void]$SyncData.RawLines.Add("   Erro: $($_.Exception.Message)")
+                        [void]$SyncData.LogLines.Add("[$idx/$total] $infName -> Falha na instala$([char]0x00E7)$([char]0x00E3)o")
                     }
-                    [void]$logs.Add("")
+                    [void]$SyncData.RawLines.Add("")
+                    $SyncData.Done = $idx
                 }
-                return [PSCustomObject]@{
-                    ExitCode = $lastCode
-                    Output   = ($logs -join "`r`n").Trim()
-                }
-            }).AddArgument($targetPaths)
+            }).AddArgument($targetPaths).AddArgument($syncHash2)
 
         $script:BgRestoreRS2 = $rs
         $script:BgRestorePS2 = $ps
@@ -3152,35 +3368,192 @@ function Show-DriverBackupGUI {
     $btnRestoreSel.Add_Click({
             $sel = @(@($script:RestoreDrivers2) | Where-Object { $script:CheckedMap2[$_.FullPath] -eq $true } | ForEach-Object { $_.FullPath })
             if ($sel.Count -eq 0) {
-                [System.Windows.Forms.MessageBox]::Show("Marque pelo menos um driver para restaurar.", "Aviso", "OK", "Information") | Out-Null; return
+                $null = Show-ThemedMessageBox -Message "Marque pelo menos um driver para restaurar." -Title "Aviso" -Buttons "OK" -Icon "Information" -Owner $form -IsDark $isDark; return
             }
             & $startRestore -Mode "SEL" -InfPaths $sel
         })
 
     $timer2.Add_Tick({
-            if ($script:BgRestoreAsync2 -and (-not $script:BgRestoreAsync2.IsCompleted)) {
-                $progFill2.Width = if ($progFill2.Width -lt ($progBg2.Width - 32)) { $progFill2.Width + 14 } else { 60 }
-                return
+            if ($script:RestoreSync2) {
+                $total = [Math]::Max(1, [int]$script:RestoreSync2.Total)
+                $done = [int]$script:RestoreSync2.Done
+                $pct = [Math]::Min(1.0, ([double]$done / [double]$total))
+                $targetW = [int]([Math]::Max(20, ($progBg2.Width * $pct)))
+                if ($progFill2.Width -lt $targetW) { $progFill2.Width = $targetW }
+
+                $linesCopy = @($script:RestoreSync2.LogLines.ToArray())
+                if (-not [string]::IsNullOrWhiteSpace($script:RestoreSync2.ActiveLine)) {
+                    $linesCopy += $script:RestoreSync2.ActiveLine
+                }
+                if ($linesCopy.Count -gt 0) {
+                    $newTxt = ($linesCopy -join "`r`n").TrimEnd()
+                    if ($txtOut2.Text -ne $newTxt) {
+                        $txtOut2.Text = $newTxt
+                        $txtOut2.SelectionStart = $txtOut2.Text.Length
+                        $txtOut2.ScrollToCaret()
+                    }
+                }
             }
+
             if ($script:BgRestoreAsync2 -and $script:BgRestoreAsync2.IsCompleted) {
                 $timer2.Stop()
-                $resObj = $null
-                try { $resObj = $script:BgRestorePS2.EndInvoke($script:BgRestoreAsync2) | Select-Object -First 1 } catch {}
+                try { $null = $script:BgRestorePS2.EndInvoke($script:BgRestoreAsync2) } catch {}
                 try { if ($script:BgRestorePS2) { $script:BgRestorePS2.Dispose() } } catch {}
                 try { if ($script:BgRestoreRS2) { $script:BgRestoreRS2.Close(); $script:BgRestoreRS2.Dispose() } } catch {}
                 $script:BgRestoreAsync2 = $null
 
-                $progFill2.Width = 872
+                $progFill2.Width = $progBg2.Width
                 $btnBrowse2.Enabled = $true
                 $chkRestorePt2.Enabled = $true
                 & $updateSelectionUi2
 
-                if ($resObj) {
-                    $txtOut2.Text = "Restaura$([char]0x00E7)$([char]0x00E3)o finalizada (C$([char]0x00F3)digo: $($resObj.ExitCode)).`r`n`r`n$($resObj.Output)"
+                $syncDone2 = $script:RestoreSync2
+                $script:RestoreSync2 = $null
+
+                if ($syncDone2) {
+                    $finalLines = @($syncDone2.LogLines.ToArray())
+                    $okCnt = [int]$syncDone2.OkCount
+                    $skipCnt = [int]$syncDone2.SkipCount
+                    $failCnt = [int]$syncDone2.FailCount
+                    $needReb2 = [bool]$syncDone2.NeedReboot
+                    $totalOk2 = $okCnt + $skipCnt
+                    $header = if ($skipCnt -gt 0) {
+                        "Restaura$([char]0x00E7)$([char]0x00E3)o conclu$([char]0x00ED)da (Instalados: $okCnt | J$([char]0x00E1) atualizados: $skipCnt | Falhas: $failCnt)."
+                    }
+                    else {
+                        "Restaura$([char]0x00E7)$([char]0x00E3)o conclu$([char]0x00ED)da (Restaurados: $totalOk2 | Falhas: $failCnt)."
+                    }
+                    $body = ($finalLines -join "`r`n").Trim()
+                    $txtOut2.Text = if ($body) { "$header`r`n`r`n$body" } else { $header }
+                    $txtOut2.SelectionStart = $txtOut2.Text.Length
+                    $txtOut2.ScrollToCaret()
+
+                    $rawText2 = (@($syncDone2.RawLines.ToArray()) -join "`r`n").Trim()
+                    $rebText2 = if ($needReb2) { "Sim (reinicializacao necessaria)" } else { "Recomendada apos restauracao" }
+                    $rep2Lines = @(
+                        "======================================================================"
+                        "  $($script:ToolName) v$($script:ToolVersion) - LOG DE RESTAURACAO DE DRIVERS"
+                        "======================================================================"
+                        "Data/Hora       : $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')"
+                        "Computador      : $($sysMeta.Hostname) ($($sysMeta.Manufacturer) $($sysMeta.Model))"
+                        "Sistema         : $($sysMeta.OSCaption) (Build $($sysMeta.OSBuild) | $($sysMeta.Architecture))"
+                        "Pasta de Origem : $($txtSrc2.Text)"
+                        "Resumo          : Instalados: $okCnt | Ja atualizados: $skipCnt | Falhas: $failCnt"
+                        "Reinicializacao : $rebText2"
+                        ""
+                        "--- RESUMO POR PACOTE ---"
+                        $body
+                        ""
+                        "--- LOG BRUTO (PNPUTIL) ---"
+                        $rawText2
+                    )
+                    $script:LastRestoreReport2 = ($rep2Lines -join "`r`n")
+                    $btnExportLog2.Visible = $true
+
+                    $okCnt = $totalOk2
+
+                    $dlgRes2 = New-Object System.Windows.Forms.Form
+                    $dlgRes2.Text = "$($script:ToolName) - Resumo da Restaura$([char]0x00E7)$([char]0x00E3)o"
+                    $dlgRes2.Size = New-Object System.Drawing.Size(520, 315)
+                    $dlgRes2.StartPosition = "Manual"
+                    $dlgRes2.Location = New-Object System.Drawing.Point(($form.Location.X + [int](($form.Width - 520) / 2)), ($form.Location.Y + [int](($form.Height - 315) / 2)))
+                    $dlgRes2.FormBorderStyle = "FixedDialog"
+                    $dlgRes2.MaximizeBox = $false; $dlgRes2.MinimizeBox = $false
+                    $dlgRes2.BackColor = $bgMain; $dlgRes2.ForeColor = $fgText; $dlgRes2.Font = $fontNorm
+
+                    $dlgRes2.Add_HandleCreated({
+                            if ($isDark) {
+                                try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($dlgRes2.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
+                            }
+                        })
+                    $dlgRes2.Add_Paint({
+                            param($src, $e)
+                            $pen = New-Object System.Drawing.Pen($borderCol, 1)
+                            $e.Graphics.DrawRectangle($pen, 0, 0, ($src.ClientSize.Width - 1), ($src.ClientSize.Height - 1))
+                            $pen.Dispose()
+                        })
+
+                    $pnlBox2 = New-Object System.Windows.Forms.Panel
+                    $pnlBox2.Location = New-Object System.Drawing.Point(16, 14)
+                    $pnlBox2.Size = New-Object System.Drawing.Size(472, 205)
+                    $pnlBox2.BackColor = $bgCard
+                    $dlgRes2.Controls.Add($pnlBox2)
+
+                    $lblHead2 = New-Object System.Windows.Forms.Label
+                    $lblHead2.Font = $fontTitle
+                    $lblHead2.Location = New-Object System.Drawing.Point(14, 12)
+                    $lblHead2.Size = New-Object System.Drawing.Size(444, 32)
+                    if ($failCnt -eq 0) {
+                        $lblHead2.Text = "Restaura$([char]0x00E7)$([char]0x00E3)o Conclu$([char]0x00ED)da com Sucesso!"
+                        $lblHead2.ForeColor = $accentOk
+                    }
+                    else {
+                        $lblHead2.Text = "Restaura$([char]0x00E7)$([char]0x00E3)o Finalizada com Pend$([char]0x00EA)ncia(s)"
+                        $lblHead2.ForeColor = [System.Drawing.Color]::FromArgb(235, 175, 45)
+                    }
+                    $pnlBox2.Controls.Add($lblHead2)
+
+                    $lblCounts2 = New-Object System.Windows.Forms.Label
+                    $lblCounts2.Font = $fontSec; $lblCounts2.ForeColor = $fgText
+                    $lblCounts2.Location = New-Object System.Drawing.Point(14, 50)
+                    $lblCounts2.Size = New-Object System.Drawing.Size(444, 22)
+                    $lblCounts2.Text = "Restaurados: $okCnt   |   Falhas: $failCnt"
+                    $pnlBox2.Controls.Add($lblCounts2)
+
+                    $advLines2 = @()
+                    if ($failCnt -gt 0 -and $needReb2) {
+                        $advLines2 += "Alguns pacotes n$([char]0x00E3)o puderam ser restaurados. Consulte o log na parte inferior da aba para ver os detalhes."
+                        $advLines2 += ""
+                        $advLines2 += "Recomenda$([char]0x00E7)$([char]0x00E3)o: Reinicie o computador para concluir os drivers j$([char]0x00E1) aplicados e verifique as pend$([char]0x00EA)ncias ao voltar."
+                    }
+                    elseif ($failCnt -gt 0) {
+                        $advLines2 += "Alguns pacotes n$([char]0x00E3)o puderam ser restaurados. Consulte o log na parte inferior da aba para ver os detalhes."
+                        $advLines2 += ""
+                        $advLines2 += "Recomenda$([char]0x00E7)$([char]0x00E3)o: Reinicie o sistema antes de tentar novamente."
+                    }
+                    elseif ($needReb2) {
+                        $advLines2 += "Todos os drivers selecionados foram restaurados com sucesso."
+                        $advLines2 += ""
+                        $advLines2 += "Recomenda$([char]0x00E7)$([char]0x00E3)o: Reinicie o computador para finalizar a ativa$([char]0x00E7)$([char]0x00E3)o dos drivers."
+                    }
+                    else {
+                        $advLines2 += "Todos os drivers selecionados foram restaurados com sucesso."
+                        $advLines2 += ""
+                        $advLines2 += "Recomenda$([char]0x00E7)$([char]0x00E3)o: Reinicie o computador para garantir que todos os drivers sejam carregados corretamente."
+                    }
+
+                    $lblAdv2 = New-Object System.Windows.Forms.Label
+                    $lblAdv2.Font = $fontNorm; $lblAdv2.ForeColor = $fgMuted
+                    $lblAdv2.Location = New-Object System.Drawing.Point(14, 78)
+                    $lblAdv2.Size = New-Object System.Drawing.Size(444, 115)
+                    $lblAdv2.Text = ($advLines2 -join "`r`n")
+                    $pnlBox2.Controls.Add($lblAdv2)
+
+                    $btnOkRes2 = New-Object System.Windows.Forms.Button
+                    $btnOkRes2.Text = "Entendi"; $btnOkRes2.BackColor = $accent; $btnOkRes2.ForeColor = [System.Drawing.Color]::White
+                    $btnOkRes2.Font = $fontSec; $btnOkRes2.FlatStyle = "Flat"; $btnOkRes2.FlatAppearance.BorderSize = 0
+                    $btnOkRes2.Location = New-Object System.Drawing.Point(368, 230); $btnOkRes2.Size = New-Object System.Drawing.Size(120, 34)
+                    $btnOkRes2.Add_Click({ $dlgRes2.Close() })
+                    $dlgRes2.Controls.Add($btnOkRes2)
+
+                    [void]$dlgRes2.ShowDialog($form)
+                    $dlgRes2.Dispose()
                 }
                 else {
                     $txtOut2.Text = "Restaura$([char]0x00E7)$([char]0x00E3)o conclu$([char]0x00ED)da, mas n$([char]0x00E3)o foi poss$([char]0x00ED)vel capturar a sa$([char]0x00ED)da do pnputil."
                 }
+            }
+        })
+
+    $btnExportLog2.Add_Click({
+            if ([string]::IsNullOrWhiteSpace($script:LastRestoreReport2)) { return }
+            $sfd = New-Object System.Windows.Forms.SaveFileDialog
+            $sfd.Filter = "Texto (*.txt)|*.txt"
+            $sfd.FileName = "Log-Restauracao-Drivers-$($env:COMPUTERNAME).txt"
+            if ($sfd.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+                $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+                [System.IO.File]::WriteAllText($sfd.FileName, $script:LastRestoreReport2, $utf8Bom)
+                $null = Show-ThemedMessageBox -Message "Log de restaura$([char]0x00E7)$([char]0x00E3)o exportado com sucesso!`r`n`r`n$($sfd.FileName)" -Title "Exportar Log" -Buttons "OK" -Icon "Information" -Owner $form -IsDark $isDark
             }
         })
 
@@ -3453,7 +3826,7 @@ function Show-DriverBackupGUI {
             $btnRetryNetOn.Text = "Verificar Novamente"
             $btnRetryNetOn.Enabled = $true
             if (-not $okNet) {
-                [System.Windows.Forms.MessageBox]::Show("Ainda sem acesso $([char]0x00E0) internet. Verifique o cabo de rede ou Wi-Fi $([char]0x2014) ou, se voc$([char]0x00EA) j$([char]0x00E1) possui um backup salvo, instale o driver de rede pela sub-aba 'Restaurar'.", "Sem Conex$([char]0x00E3)o", "OK", "Warning") | Out-Null
+                $null = Show-ThemedMessageBox -Message "Ainda sem acesso $([char]0x00E0) internet. Verifique o cabo de rede ou Wi-Fi $([char]0x2014) ou, se voc$([char]0x00EA) j$([char]0x00E1) possui um backup salvo, instale o driver de rede pela sub-aba 'Restaurar'." -Title "Sem Conex$([char]0x00E3)o" -Buttons "OK" -Icon "Warning" -Owner $form -IsDark $isDark
             }
         })
 
@@ -3574,11 +3947,11 @@ finally {
         }
 
         if ($selectedList.Count -eq 0) {
-            [System.Windows.Forms.MessageBox]::Show("Marque pelo menos um driver para instalar.", "Aviso", "OK", "Information") | Out-Null
+            $null = Show-ThemedMessageBox -Message "Marque pelo menos um driver para instalar." -Title "Aviso" -Buttons "OK" -Icon "Information" -Owner $form -IsDark $isDark
             return
         }
 
-        $c = [System.Windows.Forms.MessageBox]::Show("Confirma o download e instala$([char]0x00E7)$([char]0x00E3)o controlada de $($selectedList.Count) driver(s) oficial(is)?`r`n`r`nO Windows Update permanecer$([char]0x00E1) bloqueado contra atualiza$([char]0x00E7)$([char]0x00F5)es autom$([char]0x00E1)ticas durante todo o processo.", "Confirmar Instala$([char]0x00E7)$([char]0x00E3)o", "YesNo", "Question")
+        $c = Show-ThemedMessageBox -Message "Confirma o download e instala$([char]0x00E7)$([char]0x00E3)o controlada de $($selectedList.Count) driver(s) oficial(is)?`r`n`r`nO Windows Update permanecer$([char]0x00E1) bloqueado contra atualiza$([char]0x00E7)$([char]0x00F5)es autom$([char]0x00E1)ticas durante todo o processo." -Title "Confirmar Instala$([char]0x00E7)$([char]0x00E3)o" -Buttons "YesNo" -Icon "Question" -Owner $form -IsDark $isDark
         if ($c -ne "Yes") { return }
 
         # Ordena fila: Chipset/Outros primeiro -> Rede/Audio/BT -> Video/GPU -> Firmware/BIOS
@@ -4002,7 +4375,7 @@ finally {
 
                 $utf8Bom = New-Object System.Text.UTF8Encoding($true)
                 [System.IO.File]::WriteAllLines($sfd.FileName, $lines, $utf8Bom)
-                [System.Windows.Forms.MessageBox]::Show("Lista de drivers exportada com sucesso!`r`n`r`n$($sfd.FileName)", "Exportar Lista", "OK", "Information") | Out-Null
+                $null = Show-ThemedMessageBox -Message "Lista de drivers exportada com sucesso!`r`n`r`n$($sfd.FileName)" -Title "Exportar Lista" -Buttons "OK" -Icon "Information" -Owner $form -IsDark $isDark
             }
         })
 
@@ -4014,7 +4387,7 @@ finally {
             if ($sfd.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
                 $utf8Bom = New-Object System.Text.UTF8Encoding($true)
                 [System.IO.File]::WriteAllText($sfd.FileName, $script:LastInstallReportOn, $utf8Bom)
-                [System.Windows.Forms.MessageBox]::Show("Log de instala$([char]0x00E7)$([char]0x00E3)o exportado com sucesso!`r`n`r`n$($sfd.FileName)", "Exportar Log", "OK", "Information") | Out-Null
+                $null = Show-ThemedMessageBox -Message "Log de instala$([char]0x00E7)$([char]0x00E3)o exportado com sucesso!`r`n`r`n$($sfd.FileName)" -Title "Exportar Log" -Buttons "OK" -Icon "Information" -Owner $form -IsDark $isDark
             }
         })
 
@@ -4193,9 +4566,9 @@ finally {
             $selProf = $script:SelectedProfile3; $profContent = if ($selProf) { [string]$selProf.Content } else { "" }; $profTitle = if ($selProf) { [string]$selProf.Title } else { "Otimizacoes Selecionadas" }
             $selMs = @(); if ($chkMsApps3.Checked) { foreach ($a in $allMsApps3) { if ($script:SelectedMsMap3[$a.Pattern]) { $selMs += $a.Pattern } } }
             $sel3p = @(); if ($chk3pApps3.Checked) { foreach ($a in $all3pApps3) { if ($script:Selected3pMap3[$a.Pattern]) { $sel3p += $a.Pattern } } }
-            if (-not $selProf -and $selMs.Count -eq 0 -and $sel3p.Count -eq 0 -and -not $chkMas3.Checked) { [System.Windows.Forms.MessageBox]::Show("Selecione um perfil ou marque alguma op$([char]0x00E7)$([char]0x00E3)o inferior.", "Aviso", "OK", "Warning") | Out-Null; return }
-            $resp = [System.Windows.Forms.MessageBox]::Show("O perfil selecionado e as op$([char]0x00E7)$([char]0x00F5)es marcadas ser$([char]0x00E3)o executados em uma nova janela do PowerShell.`r`n`r`nDeseja continuar?", "Confirmar Execu$([char]0x00E7)$([char]0x00E3)o", "YesNo", "Question"); if ($resp -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-            try { $tempOpt = New-OptimizationScriptFile -ProfileContent $profContent -ProfileTitle $profTitle -SelectedMsApps $selMs -MsCommandBody $appLists3.MicrosoftScript -Selected3pApps $sel3p -TpCommandBody $appLists3.ThirdPartyScript -RunMas $chkMas3.Checked -RestartExplorer $chkRestartExp3.Checked; Start-Process powershell.exe -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$tempOpt`""); $lblStatus3.Text = "Nova janela do PowerShell iniciada!" } catch { [System.Windows.Forms.MessageBox]::Show("Erro ao iniciar execu$([char]0x00E7)$([char]0x00E3)o: $($_.Exception.Message)", "Erro", "OK", "Error") | Out-Null }
+            if (-not $selProf -and $selMs.Count -eq 0 -and $sel3p.Count -eq 0 -and -not $chkMas3.Checked) { $null = Show-ThemedMessageBox -Message "Selecione um perfil ou marque alguma op$([char]0x00E7)$([char]0x00E3)o inferior." -Title "Aviso" -Buttons "OK" -Icon "Warning" -Owner $form -IsDark $isDark; return }
+            $resp = Show-ThemedMessageBox -Message "O perfil selecionado e as op$([char]0x00E7)$([char]0x00F5)es marcadas ser$([char]0x00E3)o executados em uma nova janela do PowerShell.`r`n`r`nDeseja continuar?" -Title "Confirmar Execu$([char]0x00E7)$([char]0x00E3)o" -Buttons "YesNo" -Icon "Question" -Owner $form -IsDark $isDark; if ($resp -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+            try { $tempOpt = New-OptimizationScriptFile -ProfileContent $profContent -ProfileTitle $profTitle -SelectedMsApps $selMs -MsCommandBody $appLists3.MicrosoftScript -Selected3pApps $sel3p -TpCommandBody $appLists3.ThirdPartyScript -RunMas $chkMas3.Checked -RestartExplorer $chkRestartExp3.Checked; Start-Process powershell.exe -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$tempOpt`""); $lblStatus3.Text = "Nova janela do PowerShell iniciada!" } catch { $null = Show-ThemedMessageBox -Message "Erro ao iniciar execu$([char]0x00E7)$([char]0x00E3)o: $($_.Exception.Message)" -Title "Erro" -Buttons "OK" -Icon "Error" -Owner $form -IsDark $isDark }
         })
     & $updateAppsUi3
 
@@ -5395,7 +5768,7 @@ finally {
         catch {
             if ($modal -and -not $modal.IsDisposed) { $modal.Close(); $modal.Dispose() }
             $lblStatus6.Text = "Falha ao abrir CPU-Z."
-            [System.Windows.Forms.MessageBox]::Show("N$([char]0x00E3)o foi poss$([char]0x00ED)vel iniciar o CPU-Z.`n`nDetalhe: $($_.Exception.Message)", "CPU-Z", "OK", "Warning")
+            $null = Show-ThemedMessageBox -Message "N$([char]0x00E3)o foi poss$([char]0x00ED)vel iniciar o CPU-Z.`n`nDetalhe: $($_.Exception.Message)" -Title "CPU-Z" -Buttons "OK" -Icon "Warning" -Owner $form -IsDark $isDark
         }
         finally {
             $btnCpuZ6.Enabled = $true
@@ -5575,7 +5948,7 @@ finally {
         catch {
             if ($modal -and -not $modal.IsDisposed) { $modal.Close(); $modal.Dispose() }
             $lblStatus6.Text = "Falha ao abrir GPU-Z."
-            [System.Windows.Forms.MessageBox]::Show("N$([char]0x00E3)o foi poss$([char]0x00ED)vel iniciar o GPU-Z.`n`nDetalhe: $($_.Exception.Message)", "GPU-Z", "OK", "Warning")
+            $null = Show-ThemedMessageBox -Message "N$([char]0x00E3)o foi poss$([char]0x00ED)vel iniciar o GPU-Z.`n`nDetalhe: $($_.Exception.Message)" -Title "GPU-Z" -Buttons "OK" -Icon "Warning" -Owner $form -IsDark $isDark
         }
         finally {
             $btnGpuZ6.Enabled = $true
@@ -5724,7 +6097,7 @@ finally {
             catch {
                 if ($modal -and -not $modal.IsDisposed) { $modal.Close(); $modal.Dispose() }
                 $lblStatus6.Text = "Falha ao abrir CrystalDiskInfo."
-                [System.Windows.Forms.MessageBox]::Show("N$([char]0x00E3)o foi poss$([char]0x00ED)vel iniciar o CrystalDiskInfo.`n`nDetalhe: $($_.Exception.Message)", "CrystalDiskInfo", "OK", "Warning")
+                $null = Show-ThemedMessageBox -Message "N$([char]0x00E3)o foi poss$([char]0x00ED)vel iniciar o CrystalDiskInfo.`n`nDetalhe: $($_.Exception.Message)" -Title "CrystalDiskInfo" -Buttons "OK" -Icon "Warning" -Owner $form -IsDark $isDark
             }
             finally {
                 $btnCrystalDisk6.Enabled = $true
@@ -6549,7 +6922,7 @@ finally {
 try {
     do {
         $script:RestartGui = $false
-        Show-DriverBackupGUI
+        Show-CliMasterGUI
     } while ($script:RestartGui)
 }
 catch {
@@ -6559,10 +6932,10 @@ catch {
     }
     catch {}
     $errMsg = "[ERRO CR$([char]0x00CD)TICO] $($_.Exception.Message)`r`n$($_.ScriptStackTrace)"
-    try { $errMsg | Out-File -FilePath "$env:TEMP\driver-backup-error.log" -Encoding UTF8 -Force } catch {}
+    try { $errMsg | Out-File -FilePath "$env:TEMP\CLI-Master-Win-error.log" -Encoding UTF8 -Force } catch {}
     Write-Host ""
     Write-Host $errMsg -ForegroundColor Red
-    Write-Host "Log de erro salvo em: $env:TEMP\driver-backup-error.log" -ForegroundColor Yellow
+    Write-Host "Log de erro salvo em: $env:TEMP\CLI-Master-Win-error.log" -ForegroundColor Yellow
     Write-Host ""
     Read-Host "Pressione ENTER para fechar"
 }

@@ -2,7 +2,7 @@
 
 Suíte completa com interface gráfica nativa para Windows 10/11 voltada para bancada técnica: **Gestão Completa de Drivers (Backup, Restauração Offline e Drivers Online Controlados)**, **Otimização Modular (Perfis `.ps1`)**, **Personalização de Interface**, **Controle e Manutenção de Sistema** e **Diagnóstico/Estresse de Hardware**, com seletor de tema (**Automático**, **Escuro** e **Claro**), funcionando em **Modo Local** (pendrive/pasta) e **Modo Remoto via Git**.
 
-O código principal reside em **um único arquivo** (`driver-backup.ps1` v2.1.1), acompanhado das pastas modulares **`scripts/`** (perfis de otimização `.ps1`), **`apps/`** (listas externas de remoção de aplicativos), **`libs/`** (DLLs de sensores) e **`tools/`** (utilitários portáteis). Para facilitar a execução local por duplo clique em máquinas com restrição de `ExecutionPolicy`, o repositório também inclui o atalho `Iniciar.bat`.
+O código principal reside em **um único arquivo** (`CLI-Master-Win.ps1` v2.2.0), acompanhado das pastas modulares **`scripts/`** (perfis de otimização `.ps1`), **`apps/`** (listas externas de remoção de aplicativos), **`libs/`** (DLLs de sensores) e **`tools/`** (utilitários portáteis). Para facilitar a execução local por duplo clique em máquinas com restrição de `ExecutionPolicy`, o repositório também inclui o atalho `Iniciar.bat`.
 
 ---
 
@@ -14,19 +14,19 @@ Como roda diretamente em memória, **não é bloqueado pela `ExecutionPolicy` do
 2. Execute o comando abaixo:
 
 ```powershell
-irm "https://raw.githubusercontent.com/marllonferreira/CLI-Master-Win/main/driver-backup.ps1" | iex
+irm "https://raw.githubusercontent.com/marllonferreira/CLI-Master-Win/main/CLI-Master-Win.ps1" | iex
 ```
 
 ---
 
 ## Modo B: Execução Local (Pendrive, HD externo ou pasta)
 
-1. Copie `driver-backup.ps1`, `Iniciar.bat` e as pastas `scripts/`, `apps/`, `libs/` e `tools/` para a mesma pasta (ou para o pendrive).
+1. Copie `CLI-Master-Win.ps1`, `Iniciar.bat` e as pastas `scripts/`, `apps/`, `libs/` e `tools/` para a mesma pasta (ou para o pendrive).
 2. Dê um **duplo clique em `Iniciar.bat`**.
-   - O `Iniciar.bat` verifica se o `driver-backup.ps1` está na mesma pasta, desbloqueia o arquivo (`Unblock-File -LiteralPath`, seguro para caminhos com espaços ou apóstrofos) e inicia o PowerShell com `-ExecutionPolicy Bypass -STA`.
-   - Caso não esteja como Administrador, o próprio `driver-backup.ps1` solicitará a elevação automática.
+   - O `Iniciar.bat` verifica se o `CLI-Master-Win.ps1` está na mesma pasta, desbloqueia o arquivo (`Unblock-File -LiteralPath`, seguro para caminhos com espaços ou apóstrofos) e inicia o PowerShell com `-ExecutionPolicy Bypass -STA`.
+   - Caso não esteja como Administrador, o próprio `CLI-Master-Win.ps1` solicitará a elevação automática.
 
-*(Opcional: se preferir rodar direto sem o `.bat`, abra o PowerShell e execute: `powershell -NoProfile -ExecutionPolicy Bypass -STA -File ".\driver-backup.ps1"`).*
+*(Opcional: se preferir rodar direto sem o `.bat`, abra o PowerShell e execute: `powershell -NoProfile -ExecutionPolicy Bypass -STA -File ".\CLI-Master-Win.ps1"`).*
 
 ---
 
@@ -60,7 +60,7 @@ irm "https://raw.githubusercontent.com/marllonferreira/CLI-Master-Win/main/drive
 ```text
 CLI-Master-Win/
 ├── Iniciar.bat
-├── driver-backup.ps1
+├── CLI-Master-Win.ps1
 ├── README.md
 ├── FUNCOES.md
 ├── REGRAS_PROJETO.md
