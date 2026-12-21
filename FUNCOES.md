@@ -1,6 +1,6 @@
 # Manual Completo de Funções — CLI Master Win
 
-Este documento detalha todas as funcionalidades disponíveis nas **5 abas principais** do [driver-backup.ps1](driver-backup.ps1) (`v2.1.0`), servindo como guia de referência técnica para uso em bancada e criação de novos perfis modulares.
+Este documento detalha todas as funcionalidades disponíveis nas **5 abas principais** do [driver-backup.ps1](driver-backup.ps1) (`v2.1.1`), servindo como guia de referência técnica para uso em bancada e criação de novos perfis modulares.
 
 ---
 
@@ -10,6 +10,7 @@ Este documento detalha todas as funcionalidades disponíveis nas **5 abas princi
   - **Local**: Detecta `$PSCommandPath` e consome recursos locais (`scripts\`, `apps\`, `libs\`, `tools\`).
   - **Remoto (`irm ... | iex`)**: Exibe janela de carregamento adaptada ao tema ativo, carrega DLLs em memória via NuGet (com limpeza automática de temporários) e busca perfis `.ps1`, listas de apps e utilitários portáteis diretamente do repositório GitHub.
 - **Encerramento Limpo**: Ao fechar a janela principal (ou cancelar operações), restaura automaticamente políticas do Windows Update, encerra sensores ativos (`LibreHardwareMonitorLib`), workers de estresse e processos/pastas temporárias de ferramentas portáteis (`CPU-Z`, `GPU-Z` e `CrystalDiskInfo`).
+- **Codificação**: `driver-backup.ps1` é mantido em **100% ASCII puro sem BOM** (acentos via `$([char]0xXXXX)` / `\uXXXX`) para garantir compatibilidade idêntica no Modo Local e no Modo Remoto via `irm ... | iex` (ver [REGRAS_PROJETO.md](REGRAS_PROJETO.md)).
 
 ---
 
@@ -71,7 +72,7 @@ As duas listas de remoção de aplicativos são carregadas dinamicamente a parti
 3. **Opções Inferiores & Ordem de Execução**:
    - **Remover Apps Nativos Microsoft**: Checkbox + botão `Escolher Apps...` para seleção individual.
    - **Remover Apps de Terceiros / OEM**: Checkbox + botão `Escolher Apps...` para seleção individual.
-   - **Executar MAS (Ativação Win/Office)**: Executa `irm https://activated.win | iex` **sempre após** o perfil `.ps1` e a remoção de apps.
+   - **Executar MAS (Ativação Win/Office)**: Executa `irm https://get.activated.win | iex` **sempre após** o perfil `.ps1` e a remoção de apps.
    - **Reiniciar Windows Explorer ao finalizar**: Desmarcado por padrão; quando marcado, reinicia o `explorer.exe` como última etapa antes do resumo final.
    - **Executar no PowerShell**: Gera `%TEMP%\CLI-Master-Win-Otimizacao.ps1` injetando automaticamente as funções auxiliares do WinScript e abre uma nova janela dedicada (`powershell.exe -NoProfile -NoExit -ExecutionPolicy Bypass -File ...`) pausando no final para revisão do log.
 

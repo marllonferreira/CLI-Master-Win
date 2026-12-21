@@ -1,4 +1,4 @@
-﻿"" | Out-Null
+"" | Out-Null
 # ==============================================================================
 # CLI Master Win - Ferramenta unificada (Modo Local e Remoto via Git)
 # Realiza backup/restauracao de drivers, otimizacao, interface e hardware.
@@ -6,10 +6,10 @@
 # ==============================================================================
 
 # ==============================================================================
-# CONFIGURAÇÕES GLOBAIS E ASSEMBLIES
+# CONFIGURACOES GLOBAIS E ASSEMBLIES
 # ==============================================================================
 $script:ToolName = "CLI Master Win"
-$script:ToolVersion = "2.1.0"
+$script:ToolVersion = "2.1.1"
 $script:ThemeChoiceIndex = 0
 $script:InitialTabIndex = 1
 $script:RestartGui = $false
@@ -45,7 +45,7 @@ public class Win32Helper {
 catch {}
 
 # ==============================================================================
-# FUNÇÕES DE AMBIENTE, TEMA E PRIVILÉGIOS
+# FUNCOES DE AMBIENTE, TEMA E PRIVILEGIOS
 # ==============================================================================
 
 function Get-ExecutionMode {
@@ -198,7 +198,7 @@ function Resolve-DriverCategory {
 function Get-ThirdPartyDrivers {
     <#
     .SYNOPSIS
-        Lista os drivers de terceiros instalados no sistema com categoria amigável.
+        Lista os drivers de terceiros instalados no sistema com categoria amigavel.
     #>
     $results = @()
     try {
@@ -230,7 +230,7 @@ function Get-ThirdPartyDrivers {
 function Get-BackupDriversFromFolder {
     <#
     .SYNOPSIS
-        Valida se a pasta (ou subpasta única imediata) foi criada pelo CLI Driver Backup e lista os .inf.
+        Valida se a pasta (ou subpasta unica imediata) foi criada pelo CLI Driver Backup e lista os .inf.
     #>
     param([string]$FolderPath)
 
@@ -544,7 +544,7 @@ function Search-WindowsUpdateDrivers {
 }
 
 # ==============================================================================
-# COMPONENTE SELETOR CUSTOMIZADO (100% COMPATÍVEL COM TEMA CLARO E ESCURO)
+# COMPONENTE SELETOR CUSTOMIZADO (100% COMPATIVEL COM TEMA CLARO E ESCURO)
 # ==============================================================================
 
 function New-StyledComboBox {
@@ -738,7 +738,7 @@ function ConvertTo-FriendlyAppName {
     return $clean
 }
 
-function Parse-DebloatAppScript {
+function ConvertFrom-DebloatAppScript {
     param(
         [string]$Content,
         [string]$DefaultCommand = 'Remove-Packages -Packages $packages -IncludeProvisioned'
@@ -749,8 +749,8 @@ function Parse-DebloatAppScript {
         $arrayMatch = [regex]::Match($Content, '(?is)\$(?:debloatIds|packages)\s*=\s*@\(([\s\S]*?)\)')
         $scanText = if ($arrayMatch.Success) { $arrayMatch.Groups[1].Value } else { $Content }
 
-        $matches = [regex]::Matches($scanText, '["'']([^"'']+?)["'']')
-        foreach ($m in $matches) {
+        $appMatches = [regex]::Matches($scanText, '["'']([^"'']+?)["'']')
+        foreach ($m in $appMatches) {
             $val = $m.Groups[1].Value.Trim()
             if ([string]::IsNullOrWhiteSpace($val)) { continue }
             if (-not $arrayMatch.Success -and $val -notmatch '\*') { continue }
@@ -814,8 +814,8 @@ function Get-DebloatAppLists {
         catch {}
     }
 
-    $msParsed = Parse-DebloatAppScript -Content $msContent
-    $tpParsed = Parse-DebloatAppScript -Content $tpContent
+    $msParsed = ConvertFrom-DebloatAppScript -Content $msContent
+    $tpParsed = ConvertFrom-DebloatAppScript -Content $tpContent
 
     return @{
         Source           = $sourceLabel
@@ -836,7 +836,7 @@ function Remove-Packages {
         [Parameter(Mandatory = $true)][string[]]$Packages,
         [switch]$IncludeProvisioned
     )
-    
+
     $provisioned = @()
     if ($IncludeProvisioned) {
         $provisioned = Get-AppxProvisionedPackage -Online
@@ -920,8 +920,8 @@ function Set-PowerPlan {
         Write-Host "Found existing '$Name' power plan."
     } else {
         $out = powercfg -duplicatescheme $Guid $Guid 2>&1
-        if ($LASTEXITCODE -ne 0) { 
-            $out = powercfg -duplicatescheme $Guid 2>&1 
+        if ($LASTEXITCODE -ne 0) {
+            $out = powercfg -duplicatescheme $Guid 2>&1
         }
         if ($LASTEXITCODE -ne 0) {
             Write-Host "Failed to create the '$Name' power plan."
@@ -933,10 +933,10 @@ function Set-PowerPlan {
     }
 
     powercfg -setactive $target
-    if ($LASTEXITCODE -eq 0) { 
-        Write-Host "Activated the '$Name' power plan." 
-    } else { 
-        Write-Host "Failed to activate the '$Name' power plan." 
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "Activated the '$Name' power plan."
+    } else {
+        Write-Host "Failed to activate the '$Name' power plan."
     }
 }
 
@@ -988,7 +988,7 @@ function Set-ServiceStartup {
                 if ($s.StartType -ne $Type) {
                     Set-Service -Name $s.Name -StartupType $Type -ErrorAction Stop
                     Write-Host "Set service '$($s.Name)' startup type to $($Type.ToLower())."
-                } 
+                }
             } catch {
                 Set-RegValue -Path "HKLM\SYSTEM\CurrentControlSet\Services\$($s.Name)" -Name 'Start' -Value $start
             }
@@ -1053,6 +1053,22 @@ function Set-TaskState {
 '@
 }
 
+function ConvertFrom-ScriptHeader {
+    param(
+        [string]$Content,
+        [string]$FileName
+    )
+    $head = @($Content -split "`r?`n" | Select-Object -First 15)
+    $titleLine = $head | Where-Object { $_ -match '^\s*#\s*T[i\u00ED]tulo\s*:' } | Select-Object -First 1
+    $descLine = $head | Where-Object { $_ -match '^\s*#\s*Desc(?:ri[c\u00E7][a\u00E3]o)?\s*:' } | Select-Object -First 1
+    $title = if ($titleLine) { ($titleLine -replace '^\s*#\s*T[i\u00ED]tulo\s*:\s*', '').Trim() } else { [System.IO.Path]::GetFileNameWithoutExtension($FileName) }
+    $desc = if ($descLine) { ($descLine -replace '^\s*#\s*Desc(?:ri[c\u00E7][a\u00E3]o)?\s*:\s*', '').Trim() } else { "Nenhuma descri$([char]0x00E7)$([char]0x00E3)o fornecida pelo script." }
+    return [PSCustomObject]@{
+        Title       = $title
+        Description = $desc
+    }
+}
+
 function Get-OptimizationProfiles {
     $profiles = @()
     $script:OptimizationProfileLoadError = $null
@@ -1069,11 +1085,9 @@ function Get-OptimizationProfiles {
         foreach ($file in $files) {
             try {
                 $content = [System.IO.File]::ReadAllText($file.FullName, [System.Text.Encoding]::UTF8)
-                $head = @($content -split "`r?`n" | Select-Object -First 15)
-                $titleLine = $head | Where-Object { $_ -match '^\s*#\s*T[ií]tulo\s*:' } | Select-Object -First 1
-                $descLine = $head | Where-Object { $_ -match '^\s*#\s*Desc(?:ri[cç][aã]o)?\s*:' } | Select-Object -First 1
-                $title = if ($titleLine) { ($titleLine -replace '^\s*#\s*T[ií]tulo\s*:\s*', '').Trim() } else { [System.IO.Path]::GetFileNameWithoutExtension($file.Name) }
-                $desc = if ($descLine) { ($descLine -replace '^\s*#\s*Desc(?:ri[cç][aã]o)?\s*:\s*', '').Trim() } else { "Nenhuma descri$([char]0x00E7)$([char]0x00E3)o fornecida pelo script." }
+                $hdr = ConvertFrom-ScriptHeader -Content $content -FileName $file.Name
+                $title = $hdr.Title
+                $desc = $hdr.Description
 
                 $profiles += [PSCustomObject]@{
                     Name        = $file.Name
@@ -1101,11 +1115,9 @@ function Get-OptimizationProfiles {
                 try {
                     $resp = Invoke-WebRequest -Uri $rf.download_url -Headers @{ "User-Agent" = "CLI-Master-Win" } -UseBasicParsing -TimeoutSec 15 -ErrorAction Stop
                     $content = [System.Text.Encoding]::UTF8.GetString($resp.RawContentStream.ToArray())
-                    $head = @($content -split "`r?`n" | Select-Object -First 15)
-                    $titleLine = $head | Where-Object { $_ -match '^\s*#\s*T[ií]tulo\s*:' } | Select-Object -First 1
-                    $descLine = $head | Where-Object { $_ -match '^\s*#\s*Desc(?:ri[cç][aã]o)?\s*:' } | Select-Object -First 1
-                    $title = if ($titleLine) { ($titleLine -replace '^\s*#\s*T[ií]tulo\s*:\s*', '').Trim() } else { [System.IO.Path]::GetFileNameWithoutExtension($rf.name) }
-                    $desc = if ($descLine) { ($descLine -replace '^\s*#\s*Desc(?:ri[cç][aã]o)?\s*:\s*', '').Trim() } else { "Nenhuma descri$([char]0x00E7)$([char]0x00E3)o fornecida pelo script." }
+                    $hdr = ConvertFrom-ScriptHeader -Content $content -FileName $rf.name
+                    $title = $hdr.Title
+                    $desc = $hdr.Description
 
                     $profiles += [PSCustomObject]@{
                         Name        = $rf.name
@@ -1346,6 +1358,59 @@ function Show-DebloatAppsModal {
         return $true
     }
     return $false
+}
+
+function Show-ScriptCodeModal {
+    param(
+        [string]$ScriptTitle,
+        [string]$ScriptFileName,
+        [string]$ScriptCode,
+        [System.Drawing.Color]$BgMain,
+        [System.Drawing.Color]$BgConsole,
+        [System.Drawing.Color]$BgInput,
+        [System.Drawing.Color]$FgText,
+        [System.Drawing.Color]$BorderCol,
+        [System.Drawing.Color]$Accent,
+        [System.Drawing.Font]$FontNorm,
+        [System.Drawing.Font]$FontSec,
+        [System.Drawing.Font]$FontMono,
+        [bool]$IsDark
+    )
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "C$([char]0x00F3)digo do Script - $ScriptTitle"
+    $dlg.Size = New-Object System.Drawing.Size(960, 660)
+    $dlg.MinimumSize = New-Object System.Drawing.Size(620, 420)
+    $dlg.StartPosition = "CenterParent"; $dlg.FormBorderStyle = "Sizable"
+    $dlg.MaximizeBox = $true; $dlg.MinimizeBox = $false
+    $dlg.BackColor = $BgMain; $dlg.ForeColor = $FgText; $dlg.Font = $FontNorm
+    $dlg.Add_HandleCreated({
+            if ($IsDark) {
+                try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($dlg.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
+            }
+        })
+    $lblHdr = New-Object System.Windows.Forms.Label
+    $lblHdr.Text = "$ScriptTitle ($ScriptFileName)"; $lblHdr.Font = $FontSec; $lblHdr.ForeColor = $FgText
+    $lblHdr.Location = New-Object System.Drawing.Point(16, 12); $lblHdr.Size = New-Object System.Drawing.Size(910, 22); $lblHdr.Anchor = "Top, Left, Right"
+    $dlg.Controls.Add($lblHdr)
+    $txtCode = New-Object System.Windows.Forms.TextBox
+    $txtCode.Multiline = $true; $txtCode.ReadOnly = $true; $txtCode.ScrollBars = "Both"; $txtCode.WordWrap = $false
+    $txtCode.BackColor = $BgConsole; $txtCode.ForeColor = $FgText; $txtCode.BorderStyle = "FixedSingle"; $txtCode.Font = $FontMono
+    $txtCode.Location = New-Object System.Drawing.Point(16, 42); $txtCode.Size = New-Object System.Drawing.Size(910, 522); $txtCode.Anchor = "Top, Bottom, Left, Right"
+    $txtCode.Text = $ScriptCode; $txtCode.SelectionStart = 0; $txtCode.SelectionLength = 0
+    $dlg.Controls.Add($txtCode)
+    $btnCopy = New-Object System.Windows.Forms.Button
+    $btnCopy.Text = "Copiar C$([char]0x00F3)digo"; $btnCopy.BackColor = $BgInput; $btnCopy.ForeColor = $FgText
+    $btnCopy.FlatStyle = "Flat"; $btnCopy.FlatAppearance.BorderColor = $BorderCol
+    $btnCopy.Location = New-Object System.Drawing.Point(16, 576); $btnCopy.Size = New-Object System.Drawing.Size(150, 32); $btnCopy.Anchor = "Bottom, Left"
+    $btnCopy.Add_Click({ try { [System.Windows.Forms.Clipboard]::SetText($ScriptCode); $btnCopy.Text = "Copiado!" } catch {} })
+    $dlg.Controls.Add($btnCopy)
+    $btnClose = New-Object System.Windows.Forms.Button
+    $btnClose.Text = "Fechar"; $btnClose.BackColor = $Accent; $btnClose.ForeColor = [System.Drawing.Color]::White
+    $btnClose.Font = $FontSec; $btnClose.FlatStyle = "Flat"; $btnClose.FlatAppearance.BorderSize = 0
+    $btnClose.Location = New-Object System.Drawing.Point(806, 576); $btnClose.Size = New-Object System.Drawing.Size(120, 32); $btnClose.Anchor = "Bottom, Right"
+    $btnClose.Add_Click({ $dlg.Close() })
+    $dlg.Controls.Add($btnClose)
+    [void]$dlg.ShowDialog(); $dlg.Dispose()
 }
 
 function Get-InterfaceTweaksCatalog {
@@ -1893,8 +1958,8 @@ function Initialize-HardwareSensorEngine {
             if (-not $script:HidResolveBound) {
                 $script:HidResolveBound = $true
                 [System.AppDomain]::CurrentDomain.add_AssemblyResolve({
-                        param($sender, $args)
-                        if ($args.Name -like "HidSharp*" -and $script:HidSharpAsmRef) { return $script:HidSharpAsmRef }
+                        param($src, $evtArgs)
+                        if ($evtArgs.Name -like "HidSharp*" -and $script:HidSharpAsmRef) { return $script:HidSharpAsmRef }
                         return $null
                     })
             }
@@ -2235,7 +2300,7 @@ function Stop-CpuStressWorkers {
 }
 
 # ==============================================================================
-# INTERFACE GRÁFICA MODERNA (2 ABAS: BACKUP | RESTAURAR DRIVERS)
+# INTERFACE GRAFICA MODERNA (5 ABAS: DRIVERS | OTIMIZACAO | INTERFACE | SISTEMA | HARDWARE)
 # ==============================================================================
 
 function Show-DriverBackupGUI {
@@ -2333,15 +2398,15 @@ function Show-DriverBackupGUI {
                 catch {}
             }
         })
-	
+
     $form.Add_Paint({
-            param($sender, $e)
+            param($src, $e)
             $pen = New-Object System.Drawing.Pen($borderCol, 1)
-            $e.Graphics.DrawRectangle($pen, 0, 0, ($sender.ClientSize.Width - 1), ($sender.ClientSize.Height - 1))
+            $e.Graphics.DrawRectangle($pen, 0, 0, ($src.ClientSize.Width - 1), ($src.ClientSize.Height - 1))
             $pen.Dispose()
         })
 
-    # --- CABEÇALHO GLOBAL ---
+    # --- CABECALHO GLOBAL ---
     $pnlHeader = New-Object System.Windows.Forms.Panel
     $pnlHeader.Location = New-Object System.Drawing.Point(16, 12)
     $pnlHeader.Size = New-Object System.Drawing.Size(872, 70)
@@ -2504,7 +2569,7 @@ function Show-DriverBackupGUI {
     $sysDrive = $env:SystemDrive.TrimEnd('\')
 
     # ==========================================================================
-    # ABA 1: BACKUP (COMPLETO OU PERSONALIZADO + NOMES LEGÍVEIS)
+    # ABA 1 (DRIVERS) - SUB-ABA 1: BACKUP (COMPLETO OU PERSONALIZADO + NOMES LEGIVEIS)
     # ==========================================================================
     $pnlTop1 = New-Object System.Windows.Forms.Panel
     $pnlTop1.Location = New-Object System.Drawing.Point(0, 0)
@@ -2844,7 +2909,7 @@ function Show-DriverBackupGUI {
         })
 
     # ==========================================================================
-    # ABA 2: RESTAURAR DRIVERS (VALIDADO POR info-backup.txt)
+    # ABA 1 (DRIVERS) - SUB-ABA 2: RESTAURAR DRIVERS (VALIDADO POR info-backup.txt)
     # ==========================================================================
     $pnlTop2 = New-Object System.Windows.Forms.Panel
     $pnlTop2.Location = New-Object System.Drawing.Point(0, 0)
@@ -3120,7 +3185,7 @@ function Show-DriverBackupGUI {
         })
 
     # ==========================================================================
-    # SUB-ABA 3 DE DRIVERS: DRIVERS ONLINE (WINDOWS UPDATE CONTROLADO)
+    # ABA 1 (DRIVERS) - SUB-ABA 3: DRIVERS ONLINE (WINDOWS UPDATE CONTROLADO)
     # ==========================================================================
     $pnlOfflineOn = New-Object System.Windows.Forms.Panel
     $pnlOfflineOn.Location = New-Object System.Drawing.Point(0, 0)
@@ -3828,8 +3893,7 @@ finally {
 
             if ($script:BgInstAsyncOn -and $script:BgInstAsyncOn.IsCompleted) {
                 $timerInstOn.Stop()
-                $resObj = $null
-                try { $resObj = $script:BgInstPSOn.EndInvoke($script:BgInstAsyncOn) | Select-Object -First 1 } catch {}
+                try { $null = $script:BgInstPSOn.EndInvoke($script:BgInstAsyncOn) } catch {}
                 try { if ($script:BgInstPSOn) { $script:BgInstPSOn.Dispose() } } catch {}
                 try { if ($script:BgInstRSOn) { $script:BgInstRSOn.Close(); $script:BgInstRSOn.Dispose() } } catch {}
                 $script:BgInstAsyncOn = $null
@@ -3955,51 +4019,12 @@ finally {
         })
 
     # ==========================================================================
-    # ABA 3: OTIMIZACAO WINDOWS (PERFIS MODULARES .PS1 + BUSCA + DEBLOAT)
+    # ABA 2: OTIMIZACAO WINDOWS (PERFIS MODULARES .PS1 + BUSCA + DEBLOAT)
     # ==========================================================================
-    function Show-ScriptCodeModal3 {
-        param([string]$ScriptTitle, [string]$ScriptFileName, [string]$ScriptCode)
-        $dlg = New-Object System.Windows.Forms.Form
-        $dlg.Text = "C$([char]0x00F3)digo do Script - $ScriptTitle"
-        $dlg.Size = New-Object System.Drawing.Size(960, 660)
-        $dlg.MinimumSize = New-Object System.Drawing.Size(620, 420)
-        $dlg.StartPosition = "CenterParent"; $dlg.FormBorderStyle = "Sizable"
-        $dlg.MaximizeBox = $true; $dlg.MinimizeBox = $false
-        $dlg.BackColor = $bgMain; $dlg.ForeColor = $fgText; $dlg.Font = $fontNorm
-        $dlg.Add_HandleCreated({
-                if ($isDark) {
-                    try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($dlg.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
-                }
-            })
-        $lblHdr = New-Object System.Windows.Forms.Label
-        $lblHdr.Text = "$ScriptTitle ($ScriptFileName)"; $lblHdr.Font = $fontSec; $lblHdr.ForeColor = $fgText
-        $lblHdr.Location = New-Object System.Drawing.Point(16, 12); $lblHdr.Size = New-Object System.Drawing.Size(910, 22); $lblHdr.Anchor = "Top, Left, Right"
-        $dlg.Controls.Add($lblHdr)
-        $txtCode = New-Object System.Windows.Forms.TextBox
-        $txtCode.Multiline = $true; $txtCode.ReadOnly = $true; $txtCode.ScrollBars = "Both"; $txtCode.WordWrap = $false
-        $txtCode.BackColor = $bgConsole; $txtCode.ForeColor = $fgText; $txtCode.BorderStyle = "FixedSingle"; $txtCode.Font = $fontMono
-        $txtCode.Location = New-Object System.Drawing.Point(16, 42); $txtCode.Size = New-Object System.Drawing.Size(910, 522); $txtCode.Anchor = "Top, Bottom, Left, Right"
-        $txtCode.Text = $ScriptCode; $txtCode.SelectionStart = 0; $txtCode.SelectionLength = 0
-        $dlg.Controls.Add($txtCode)
-        $btnCopy = New-Object System.Windows.Forms.Button
-        $btnCopy.Text = "Copiar C$([char]0x00F3)digo"; $btnCopy.BackColor = $bgInput; $btnCopy.ForeColor = $fgText
-        $btnCopy.FlatStyle = "Flat"; $btnCopy.FlatAppearance.BorderColor = $borderCol
-        $btnCopy.Location = New-Object System.Drawing.Point(16, 576); $btnCopy.Size = New-Object System.Drawing.Size(150, 32); $btnCopy.Anchor = "Bottom, Left"
-        $btnCopy.Add_Click({ try { [System.Windows.Forms.Clipboard]::SetText($ScriptCode); $btnCopy.Text = "Copiado!" } catch {} })
-        $dlg.Controls.Add($btnCopy)
-        $btnClose = New-Object System.Windows.Forms.Button
-        $btnClose.Text = "Fechar"; $btnClose.BackColor = $accent; $btnClose.ForeColor = [System.Drawing.Color]::White
-        $btnClose.Font = $fontSec; $btnClose.FlatStyle = "Flat"; $btnClose.FlatAppearance.BorderSize = 0
-        $btnClose.Location = New-Object System.Drawing.Point(806, 576); $btnClose.Size = New-Object System.Drawing.Size(120, 32); $btnClose.Anchor = "Bottom, Right"
-        $btnClose.Add_Click({ $dlg.Close() })
-        $dlg.Controls.Add($btnClose)
-        [void]$dlg.ShowDialog(); $dlg.Dispose()
-    }
-
     $drawPanelBorder3 = {
-        param($sender, $e)
+        param($src, $e)
         $pen = New-Object System.Drawing.Pen($borderCol, 1)
-        $e.Graphics.DrawRectangle($pen, 0, 0, ($sender.Width - 1), ($sender.Height - 1))
+        $e.Graphics.DrawRectangle($pen, 0, 0, ($src.Width - 1), ($src.Height - 1))
         $pen.Dispose()
     }
     $pnlTop3 = New-Object System.Windows.Forms.Panel
@@ -4056,7 +4081,7 @@ finally {
                 try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($splashApps3.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
             }
         })
-		
+
         $lblSp3 = New-Object System.Windows.Forms.Label
         $lblSp3.Text = "Aguarde, carregando listas do reposit$([char]0x00F3)rio..."
         $lblSp3.Font = $fontSec; $lblSp3.ForeColor = $fgText
@@ -4116,7 +4141,7 @@ finally {
         $script:CurrentPage3 = 0; & $renderList3
     }
     for ($i = 0; $i -lt $pageSize3; $i++) {
-        $onRowClick3 = { param($sender, $e); $panel = if ($sender -is [System.Windows.Forms.Panel]) { $sender } else { $sender.Parent }; $item = $panel.Tag; if ($null -eq $item) { return }; $script:SelectedProfile3 = $item; & $updateDetails3; & $renderList3; $lblStatus3.Text = "Perfil selecionado: $($item.Title) [$($item.Name)]" }
+        $onRowClick3 = { param($src, $e); $panel = if ($src -is [System.Windows.Forms.Panel]) { $src } else { $src.Parent }; $item = $panel.Tag; if ($null -eq $item) { return }; $script:SelectedProfile3 = $item; & $updateDetails3; & $renderList3; $lblStatus3.Text = "Perfil selecionado: $($item.Title) [$($item.Name)]" }
         $rowPanels3[$i].Add_Click($onRowClick3); $rowTitles3[$i].Add_Click($onRowClick3)
     }
     $lblLoadingProfiles3 = New-Object System.Windows.Forms.Label
@@ -4148,7 +4173,18 @@ finally {
     $txtSearch3.Add_TextChanged({ & $applyFilter3 })
     $btnClearSel3.Add_Click({ $script:SelectedProfile3 = $null; if ($txtSearch3.Text -ne "") { $txtSearch3.Text = "" }; & $updateDetails3; & $renderList3; $lblStatus3.Text = "Sele$([char]0x00E7)$([char]0x00E3)o limpa." })
     $btnRefreshProfiles3.Add_Click({ & $refreshProfiles3 }); $btnPrevPage3.Add_Click({ $script:CurrentPage3--; & $renderList3 }); $btnNextPage3.Add_Click({ $script:CurrentPage3++; & $renderList3 })
-    $btnViewCode3.Add_Click({ if ($script:SelectedProfile3) { Show-ScriptCodeModal3 -ScriptTitle $script:SelectedProfile3.Title -ScriptFileName $script:SelectedProfile3.Name -ScriptCode $script:SelectedProfile3.Content } })
+    $btnViewCode3.Add_Click({
+            if ($script:SelectedProfile3) {
+                Show-ScriptCodeModal `
+                    -ScriptTitle $script:SelectedProfile3.Title `
+                    -ScriptFileName $script:SelectedProfile3.Name `
+                    -ScriptCode $script:SelectedProfile3.Content `
+                    -BgMain $bgMain -BgConsole $bgConsole -BgInput $bgInput `
+                    -FgText $fgText -BorderCol $borderCol -Accent $accent `
+                    -FontNorm $fontNorm -FontSec $fontSec -FontMono $fontMono `
+                    -IsDark $isDark
+            }
+        })
     $chkMsApps3.Add_CheckedChanged({ if ($script:SyncingList3) { return }; if ($chkMsApps3.Checked) { $any = $false; foreach ($a in $allMsApps3) { if ($script:SelectedMsMap3[$a.Pattern]) { $any = $true; break } }; if (-not $any) { foreach ($a in $allMsApps3) { $script:SelectedMsMap3[$a.Pattern] = $true } } } else { foreach ($a in $allMsApps3) { $script:SelectedMsMap3[$a.Pattern] = $false } }; & $updateAppsUi3 })
     $chk3pApps3.Add_CheckedChanged({ if ($script:SyncingList3) { return }; if ($chk3pApps3.Checked) { $any = $false; foreach ($a in $all3pApps3) { if ($script:Selected3pMap3[$a.Pattern]) { $any = $true; break } }; if (-not $any) { foreach ($a in $all3pApps3) { $script:Selected3pMap3[$a.Pattern] = $true } } } else { foreach ($a in $all3pApps3) { $script:Selected3pMap3[$a.Pattern] = $false } }; & $updateAppsUi3 })
     $openAppsModal3 = { param([string]$InitGrp); $changed = Show-DebloatAppsModal -IsDark $isDark -BgMain $bgMain -BgCard $bgCard -BgInput $bgInput -BgConsole $bgConsole -FgText $fgText -FgMuted $fgMuted -BorderCol $borderCol -Accent $accent -FontSec $fontSec -FontNorm $fontNorm -AllMsApps $allMsApps3 -All3pApps $all3pApps3 -SelectedMsMap $script:SelectedMsMap3 -Selected3pMap $script:Selected3pMap3 -InitialGroup $InitGrp; if ($changed) { $msCnt = 0; foreach ($a in $allMsApps3) { if ($script:SelectedMsMap3[$a.Pattern]) { $msCnt++ } }; $tpCnt = 0; foreach ($a in $all3pApps3) { if ($script:Selected3pMap3[$a.Pattern]) { $tpCnt++ } }; $script:SyncingList3 = $true; $chkMsApps3.Checked = ($msCnt -gt 0); $chk3pApps3.Checked = ($tpCnt -gt 0); $script:SyncingList3 = $false; & $updateAppsUi3; $lblStatus3.Text = "Sele$([char]0x00E7)$([char]0x00E3)o de apps atualizada ($msCnt Microsoft, $tpCnt Terceiros)." } }
@@ -4164,7 +4200,7 @@ finally {
     & $updateAppsUi3
 
     # ==========================================================================
-    # ABA 4: INTERFACE E PERSONALIZACAO (REVERSIVEL + STATUS EM TEMPO REAL)
+    # ABA 3: INTERFACE E PERSONALIZACAO (REVERSIVEL + STATUS EM TEMPO REAL)
     # ==========================================================================
     $pnlTop4 = New-Object System.Windows.Forms.Panel
     $pnlTop4.Location = New-Object System.Drawing.Point(0, 0)
@@ -4370,7 +4406,7 @@ finally {
     & $refreshAllUi4
 
     # ==========================================================================
-    # ABA 5: SISTEMA (6 CARDS PAGINADOS - WIN 10 / WIN 11)
+    # ABA 4: SISTEMA (8 CARDS PAGINADOS - WIN 10 / WIN 11)
     # ==========================================================================
     $pnlCardsArea5 = New-Object System.Windows.Forms.Panel
     $pnlCardsArea5.Location = New-Object System.Drawing.Point(0, 0)
@@ -5173,7 +5209,7 @@ finally {
     & $renderPage5
 
     # ==========================================================================
-    # ABA 6: HARDWARE (INVENTARIO, TEMPO REAL, SENSORES VIA DLL E ESTRESSE CPU)
+    # ABA 5: HARDWARE (INVENTARIO, TEMPO REAL, SENSORES VIA DLL E ESTRESSE CPU)
     # ==========================================================================
     $btnHwCpu = New-Object System.Windows.Forms.Button
     $btnHwCpu.Text = "CPU"; $btnHwCpu.Font = $fontSec; $btnHwCpu.FlatStyle = "Flat"; $btnHwCpu.FlatAppearance.BorderSize = 0
@@ -5545,7 +5581,7 @@ finally {
             $btnGpuZ6.Enabled = $true
         }
     })
-	
+
     # --- SUB-ABA 5: DISCOS (NVMe / SATA / FIRMWARE / SMART) ---
     $lblDiskLive6 = New-Object System.Windows.Forms.Label
     $lblDiskLive6.Text = "Tempo Real Disco: Uso -- %  |  Leitura: -- MB/s  |  Grava$([char]0x00E7)$([char]0x00E3)o: -- MB/s"
@@ -6009,13 +6045,13 @@ finally {
         if (-not $script:SensorEngine6) {
             $script:SensorEngine6 = Initialize-HardwareSensorEngine
         }
-		
+
         if ($script:SensorEngine6.Available) {
             $lblSensSrc6.Text = "Motor: $($script:SensorEngine6.Source)"
             $lblStatus6.Text = "Lendo sensores. Aguarde..."
             [System.Windows.Forms.Application]::DoEvents()
         } else {
-			
+
             $lblSensSrc6.Text = "Motor: Indispon$([char]0x00ED)vel (offline/sem DLL)"
             $txtSensors6.Text = "Sensores avan$([char]0x00E7)ados indispon$([char]0x00ED)veis neste ambiente ($($script:SensorEngine6.Error)).`r`nO invent$([char]0x00E1)rio completo e o teste de estresse continuam funcionando."
             $lblStatus6.Text = "Hardware carregado (sensores via DLL indispon$([char]0x00ED)veis)."
@@ -6404,7 +6440,7 @@ finally {
     $btnTab6.Add_Click({ & $switchTab -TabIndex 6 })
     & $switchTab -TabIndex $script:InitialTabIndex
 
-    # Carregamento assíncrono dos drivers via Runspace para não travar a janela
+    # Carregamento assincrono dos drivers via Runspace para nao travar a janela
     $loadTimer = New-Object System.Windows.Forms.Timer
     $loadTimer.Interval = 200
     $script:BgPS = $null
