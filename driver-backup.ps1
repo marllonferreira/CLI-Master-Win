@@ -1,21 +1,15 @@
-﻿<#
-.SYNOPSIS
-    CLI Driver Backup - Ferramenta unificada (Modo Local e Remoto via Git) com Interface Gráfica Nativa.
-
-.DESCRIPTION
-    Realiza backup completo ou personalizado de drivers do Windows (com nomes de pasta legíveis)
-    e restauração validada por info-backup.txt, em um único arquivo .ps1 adaptável ao tema Claro/Escuro.
-
-.NOTES
-    Idioma: Português do Brasil (PT-BR)
-    Requisitos: Windows 10/11 e privilégios de Administrador.
-#>
+﻿"" | Out-Null
+# ==============================================================================
+# CLI Master Win - Ferramenta unificada (Modo Local e Remoto via Git)
+# Realiza backup/restauracao de drivers, otimizacao, interface e hardware.
+# Idioma: Portugues do Brasil (PT-BR) | Requisitos: Windows 10/11 + Admin.
+# ==============================================================================
 
 # ==============================================================================
 # CONFIGURAÇÕES GLOBAIS E ASSEMBLIES
 # ==============================================================================
 $script:ToolName = "CLI Master Win"
-$script:ToolVersion = "2.0.2"
+$script:ToolVersion = "2.1.0"
 $script:ThemeChoiceIndex = 0
 $script:InitialTabIndex = 1
 $script:RestartGui = $false
@@ -65,6 +59,19 @@ function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]$identity
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function New-SystemRestorePointSafe {
+    param([string]$Description = "CLI-Master-Win")
+    try {
+        reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" /v "SystemRestorePointCreationFrequency" /t REG_DWORD /d 0 /f | Out-Null
+        Enable-ComputerRestore -Drive $env:SystemDrive -ErrorAction SilentlyContinue
+        Checkpoint-Computer -Description $Description -RestorePointType "MODIFY_SETTINGS" -ErrorAction Stop
+        return [PSCustomObject]@{ Success = $true; Message = "Ponto de restaura$([char]0x00E7)$([char]0x00E3)o '$Description' criado com sucesso." }
+    }
+    catch {
+        return [PSCustomObject]@{ Success = $false; Message = "Aviso ao criar ponto de restaura$([char]0x00E7)$([char]0x00E3)o: $($_.Exception.Message)" }
+    }
 }
 
 function Test-WindowsDarkMode {
@@ -289,6 +296,250 @@ function Get-BackupDriversFromFolder {
         ResolvedFolder = $resolvedFolder
         Reason         = "OK"
         Drivers        = ($drivers | Sort-Object Category, Provider, InfName)
+    }
+}
+
+# ==============================================================================
+# MOTOR DE BUSCA E INSTALACAO CONTROLADA DE DRIVERS (WINDOWS UPDATE API)
+# ==============================================================================
+
+function Test-InternetConnectionFast {
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $uNet = "http://" + "www." + "msftconnecttest.com" + "/connecttest.txt"
+        $req = [System.Net.HttpWebRequest]::Create($uNet)
+        $req.Method = "GET"
+        $req.Timeout = 3000
+        $req.ReadWriteTimeout = 3000
+        $req.AllowAutoRedirect = $false
+        $resp = $req.GetResponse()
+        $code = [int]$resp.StatusCode
+        $resp.Close()
+        return ($code -ge 200 -and $code -lt 400)
+    }
+    catch {
+        return $false
+    }
+}
+
+function Resolve-WuDriverCategory {
+    param([string]$DriverClass, [string]$Title)
+
+    $catVideo = "V$([char]0x00ED)deo"
+    $catAudio = "$([char]0x00C1)udio"
+    $raw = "$DriverClass $Title"
+
+    if ($DriverClass -match '(?i)\bFirmware\b' -or $raw -match '(?i)\b(Firmware|System Firmware|UEFI|BIOS)\b') { return "Firmware / BIOS" }
+    if ($raw -match '(?i)\b(Display|Video|Graphics|NVIDIA|Radeon|GeForce|HD Graphics|UHD Graphics|Iris)\b') { return $catVideo }
+    if ($raw -match '(?i)\b(Net|Networking|Ethernet|LAN|Wi-?Fi|Wireless|WLAN|802\.11)\b') { return "Rede" }
+    if ($raw -match '(?i)\b(MEDIA|Sound|Audio|Realtek.*Audio|High Definition Audio)\b') { return $catAudio }
+    if ($raw -match '(?i)\bBluetooth\b') { return "Bluetooth" }
+    return "Outros"
+}
+
+function Get-WindowsUpdateOriginalState {
+    $wuPolPath = "HKLM:\SOFTWARE\Policies\Microsoft\WindowsUpdate"
+    $auPath = "HKLM:\SOFTWARE\Policies\Microsoft\WindowsUpdate\AU"
+    $uxPath = "HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
+
+    $svc = Get-Service -Name "wuauserv" -ErrorAction SilentlyContinue
+    $startType = if ($svc) { "$($svc.StartType)" } else { "Manual" }
+    $status = if ($svc) { "$($svc.Status)" } else { "Stopped" }
+
+    $wuPolVals = @{}
+    if (Test-Path -LiteralPath $wuPolPath) {
+        $pWu = Get-ItemProperty -LiteralPath $wuPolPath -ErrorAction SilentlyContinue
+        if ($null -ne $pWu.DisableWindowsUpdateAccess) { $wuPolVals["DisableWindowsUpdateAccess"] = $pWu.DisableWindowsUpdateAccess }
+    }
+
+    $auVals = @{}
+    if (Test-Path -LiteralPath $auPath) {
+        $props = Get-ItemProperty -LiteralPath $auPath -ErrorAction SilentlyContinue
+        foreach ($n in @("NoAutoUpdate", "AUOptions")) {
+            if ($null -ne $props.$n) { $auVals[$n] = $props.$n }
+        }
+    }
+
+    $pauseNames = @(
+        "FlightSettingsMaxPauseDays",
+        "PauseUpdatesStartTime", "PauseUpdatesExpiryTime",
+        "PauseFeatureUpdatesStartTime", "PauseFeatureUpdatesEndTime",
+        "PauseQualityUpdatesStartTime", "PauseQualityUpdatesEndTime"
+    )
+    $uxVals = @{}
+    if (Test-Path -LiteralPath $uxPath) {
+        $propsUx = Get-ItemProperty -LiteralPath $uxPath -ErrorAction SilentlyContinue
+        foreach ($n in $pauseNames) {
+            if ($null -ne $propsUx.$n) { $uxVals[$n] = $propsUx.$n }
+        }
+    }
+
+    $pauseDateStr = $null
+    if ($uxVals.ContainsKey("PauseUpdatesExpiryTime")) {
+        try {
+            $dt = [datetime]::Parse($uxVals["PauseUpdatesExpiryTime"])
+            if ($dt -gt (Get-Date)) { $pauseDateStr = $dt.ToString("dd/MM/yyyy") }
+        }
+        catch {}
+    }
+
+    return [PSCustomObject]@{
+        StartType    = $startType
+        Status       = $status
+        WuPolValues  = $wuPolVals
+        AuValues     = $auVals
+        UxValues     = $uxVals
+        PauseNames   = $pauseNames
+        PauseDateStr = $pauseDateStr
+    }
+}
+
+function Enable-WindowsUpdateControlledMode {
+    param($OrigState)
+
+    $wuPolReg = "HKLM\SOFTWARE\Policies\Microsoft\WindowsUpdate"
+    $auReg = "HKLM\SOFTWARE\Policies\Microsoft\WindowsUpdate\AU"
+    $uxReg = "HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
+
+    reg delete $wuPolReg /v "DisableWindowsUpdateAccess" /f 2>$null | Out-Null
+    reg add $auReg /v "NoAutoUpdate" /t REG_DWORD /d 0 /f | Out-Null
+    reg add $auReg /v "AUOptions" /t REG_DWORD /d 2 /f | Out-Null
+
+    foreach ($n in $OrigState.PauseNames) {
+        reg delete $uxReg /v $n /f 2>$null | Out-Null
+    }
+
+    if ($OrigState.StartType -eq "Disabled") {
+        Set-Service -Name "wuauserv" -StartupType Manual -ErrorAction SilentlyContinue
+    }
+    Start-Service -Name "wuauserv" -ErrorAction Stop
+}
+
+function Restore-WindowsUpdateState {
+    param($OrigState)
+
+    if (-not $OrigState) { return }
+    $wuPolReg = "HKLM\SOFTWARE\Policies\Microsoft\WindowsUpdate"
+    $auReg = "HKLM\SOFTWARE\Policies\Microsoft\WindowsUpdate\AU"
+    $uxReg = "HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
+
+    if ($OrigState.WuPolValues -and $OrigState.WuPolValues.ContainsKey("DisableWindowsUpdateAccess")) {
+        reg add $wuPolReg /v "DisableWindowsUpdateAccess" /t REG_DWORD /d $OrigState.WuPolValues["DisableWindowsUpdateAccess"] /f | Out-Null
+    }
+    else {
+        reg delete $wuPolReg /v "DisableWindowsUpdateAccess" /f 2>$null | Out-Null
+    }
+
+    foreach ($n in @("NoAutoUpdate", "AUOptions")) {
+        if ($OrigState.AuValues.ContainsKey($n)) {
+            reg add $auReg /v $n /t REG_DWORD /d $OrigState.AuValues[$n] /f | Out-Null
+        }
+        else {
+            reg delete $auReg /v $n /f 2>$null | Out-Null
+        }
+    }
+
+    foreach ($n in $OrigState.PauseNames) {
+        if ($OrigState.UxValues.ContainsKey($n)) {
+            $rType = if ($n -eq "FlightSettingsMaxPauseDays") { "REG_DWORD" } else { "REG_SZ" }
+            reg add $uxReg /v $n /t $rType /d $OrigState.UxValues[$n] /f | Out-Null
+        }
+        else {
+            reg delete $uxReg /v $n /f 2>$null | Out-Null
+        }
+    }
+
+    if ($OrigState.Status -eq "Stopped") {
+        Stop-Service -Name "wuauserv" -Force -ErrorAction SilentlyContinue
+    }
+    if ($OrigState.StartType -in @("Automatic", "Manual", "Disabled")) {
+        Set-Service -Name "wuauserv" -StartupType $OrigState.StartType -ErrorAction SilentlyContinue
+    }
+}
+
+function Search-WindowsUpdateDrivers {
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $searcher = $session.CreateUpdateSearcher()
+    $searchResult = $searcher.Search("IsInstalled=0 and Type='Driver'")
+    $updates = $searchResult.Updates
+
+    $rawList = @()
+    for ($i = 0; $i -lt $updates.Count; $i++) {
+        $u = $updates.Item($i)
+        $title = "$($u.Title)".Trim()
+        $dClass = if ($u.DriverClass) { "$($u.DriverClass)".Trim() } else { "Geral" }
+        $dManuf = if ($u.DriverManufacturer) { "$($u.DriverManufacturer)".Trim() } else { "Microsoft / OEM" }
+        $hwId = if ($u.DriverHardwareID) { "$($u.DriverHardwareID)".Trim().ToLower() } else { "" }
+        $verDate = [datetime]::MinValue
+        $verDateStr = "N/D"
+        if ($u.DriverVerDate) {
+            try {
+                $verDate = [datetime]$u.DriverVerDate
+                $verDateStr = $verDate.ToString("dd/MM/yyyy")
+            }
+            catch {}
+        }
+        $sizeMB = [math]::Round(($u.MaxDownloadSize / 1MB), 1)
+        $cat = Resolve-WuDriverCategory -DriverClass $dClass -Title $title
+
+        $dedupKey = if (-not [string]::IsNullOrWhiteSpace($hwId)) {
+            "hwid:$hwId"
+        }
+        else {
+            "title:" + (($title -replace '\s*-\s*\d{1,2}/\d{1,2}/\d{4}.*$', '').Trim().ToLower())
+        }
+
+        $rawList += [PSCustomObject]@{
+            UpdateId     = $u.Identity.UpdateID
+            RevisionNum  = $u.Identity.RevisionNumber
+            Title        = $title
+            Category     = $cat
+            DriverClass  = $dClass
+            Manufacturer = $dManuf
+            HardwareId   = $hwId
+            VerDate      = $verDate
+            VerDateStr   = $verDateStr
+            SizeMB       = $sizeMB
+            DedupKey     = $dedupKey
+            DisplayLabel = "[$cat] $title ($verDateStr | $sizeMB MB)"
+        }
+    }
+
+    # Deduplicacao inteligente: mantem apenas a versao mais recente por HardwareID/Dispositivo
+    $grouped = @{}
+    foreach ($item in $rawList) {
+        $k = $item.DedupKey
+        if (-not $grouped.ContainsKey($k)) {
+            $grouped[$k] = $item
+        }
+        else {
+            $cur = $grouped[$k]
+            if ($item.VerDate -gt $cur.VerDate -or ($item.VerDate -eq $cur.VerDate -and $item.RevisionNum -gt $cur.RevisionNum)) {
+                $grouped[$k] = $item
+            }
+        }
+    }
+
+    # Diferencia visualmente dispositivos distintos que compartilham exatamente o mesmo titulo
+    $titleCounts = @{}
+    foreach ($v in $grouped.Values) {
+        $tKey = $v.Title.ToLower()
+        if (-not $titleCounts.ContainsKey($tKey)) { $titleCounts[$tKey] = 0 }
+        $titleCounts[$tKey]++
+    }
+    foreach ($v in $grouped.Values) {
+        if ($titleCounts[$v.Title.ToLower()] -gt 1 -and -not [string]::IsNullOrWhiteSpace($v.HardwareId)) {
+            $hwTag = ($v.HardwareId -replace '^.*\\', '').ToUpper()
+            if ($hwTag.Length -gt 22) { $hwTag = $hwTag.Substring(0, 22) }
+            $v.DisplayLabel = "[$($v.Category)] $($v.Title) [$hwTag] ($($v.VerDateStr) | $($v.SizeMB) MB)"
+        }
+    }
+
+    $finalList = @($grouped.Values | Sort-Object Category, Title)
+    return [PSCustomObject]@{
+        TotalRaw     = $rawList.Count
+        FilteredOut  = ($rawList.Count - $finalList.Count)
+        Drivers      = $finalList
     }
 }
 
@@ -2126,61 +2377,89 @@ function Show-DriverBackupGUI {
     $lblSysInfo.Size = New-Object System.Drawing.Size(844, 20)
     $pnlHeader.Controls.Add($lblSysInfo)
 
-    # --- BARRA DE NAVEGAÇÃO (2 ABAS) ---
+    # --- BARRA DE NAVEGACAO PRINCIPAL (5 ABAS) ---
     $btnTab1 = New-Object System.Windows.Forms.Button
-    $btnTab1.Text = "Backup"
+    $btnTab1.Text = "Drivers"
     $btnTab1.Location = New-Object System.Drawing.Point(16, 90)
-    $btnTab1.Size = New-Object System.Drawing.Size(139, 32)
+    $btnTab1.Size = New-Object System.Drawing.Size(168, 32)
     $btnTab1.FlatStyle = "Flat"; $btnTab1.FlatAppearance.BorderSize = 0; $btnTab1.Font = $fontSec
     $form.Controls.Add($btnTab1)
 
-    $btnTab2 = New-Object System.Windows.Forms.Button
-    $btnTab2.Text = "Restaurar"
-    $btnTab2.Location = New-Object System.Drawing.Point(163, 90)
-    $btnTab2.Size = New-Object System.Drawing.Size(139, 32)
-    $btnTab2.FlatStyle = "Flat"; $btnTab2.FlatAppearance.BorderSize = 0; $btnTab2.Font = $fontSec
-    $form.Controls.Add($btnTab2)
-
     $btnTab3 = New-Object System.Windows.Forms.Button
     $btnTab3.Text = "Otimiza$([char]0x00E7)$([char]0x00E3)o"
-    $btnTab3.Location = New-Object System.Drawing.Point(310, 90)
-    $btnTab3.Size = New-Object System.Drawing.Size(139, 32)
+    $btnTab3.Location = New-Object System.Drawing.Point(192, 90)
+    $btnTab3.Size = New-Object System.Drawing.Size(168, 32)
     $btnTab3.FlatStyle = "Flat"; $btnTab3.FlatAppearance.BorderSize = 0; $btnTab3.Font = $fontSec
     $form.Controls.Add($btnTab3)
 
     $btnTab4 = New-Object System.Windows.Forms.Button
     $btnTab4.Text = "Interface"
-    $btnTab4.Location = New-Object System.Drawing.Point(457, 90)
-    $btnTab4.Size = New-Object System.Drawing.Size(139, 32)
+    $btnTab4.Location = New-Object System.Drawing.Point(368, 90)
+    $btnTab4.Size = New-Object System.Drawing.Size(168, 32)
     $btnTab4.FlatStyle = "Flat"; $btnTab4.FlatAppearance.BorderSize = 0; $btnTab4.Font = $fontSec
     $form.Controls.Add($btnTab4)
 
     $btnTab5 = New-Object System.Windows.Forms.Button
     $btnTab5.Text = "Sistema"
-    $btnTab5.Location = New-Object System.Drawing.Point(604, 90)
-    $btnTab5.Size = New-Object System.Drawing.Size(139, 32)
+    $btnTab5.Location = New-Object System.Drawing.Point(544, 90)
+    $btnTab5.Size = New-Object System.Drawing.Size(168, 32)
     $btnTab5.FlatStyle = "Flat"; $btnTab5.FlatAppearance.BorderSize = 0; $btnTab5.Font = $fontSec
     $form.Controls.Add($btnTab5)
 
     $btnTab6 = New-Object System.Windows.Forms.Button
     $btnTab6.Text = "Hardware"
-    $btnTab6.Location = New-Object System.Drawing.Point(751, 90)
-    $btnTab6.Size = New-Object System.Drawing.Size(137, 32)
+    $btnTab6.Location = New-Object System.Drawing.Point(720, 90)
+    $btnTab6.Size = New-Object System.Drawing.Size(168, 32)
     $btnTab6.FlatStyle = "Flat"; $btnTab6.FlatAppearance.BorderSize = 0; $btnTab6.Font = $fontSec
     $form.Controls.Add($btnTab6)
 
+    # Painel Principal da Aba Drivers + Sub-Abas (Backup | Restaurar | Drivers Online)
+    $tabPanelDrivers = New-Object System.Windows.Forms.Panel
+    $tabPanelDrivers.Location = New-Object System.Drawing.Point(16, 130)
+    $tabPanelDrivers.Size = New-Object System.Drawing.Size(872, 554)
+    $tabPanelDrivers.BackColor = $bgMain
+    $form.Controls.Add($tabPanelDrivers)
+
+    $btnDrvSub1 = New-Object System.Windows.Forms.Button
+    $btnDrvSub1.Text = "Backup"
+    $btnDrvSub1.Location = New-Object System.Drawing.Point(0, 0)
+    $btnDrvSub1.Size = New-Object System.Drawing.Size(285, 32)
+    $btnDrvSub1.FlatStyle = "Flat"; $btnDrvSub1.FlatAppearance.BorderSize = 0; $btnDrvSub1.Font = $fontSec
+    $tabPanelDrivers.Controls.Add($btnDrvSub1)
+
+    $btnDrvSub2 = New-Object System.Windows.Forms.Button
+    $btnDrvSub2.Text = "Restaurar"
+    $btnDrvSub2.Location = New-Object System.Drawing.Point(293, 0)
+    $btnDrvSub2.Size = New-Object System.Drawing.Size(286, 32)
+    $btnDrvSub2.FlatStyle = "Flat"; $btnDrvSub2.FlatAppearance.BorderSize = 0; $btnDrvSub2.Font = $fontSec
+    $tabPanelDrivers.Controls.Add($btnDrvSub2)
+
+    $btnDrvSub3 = New-Object System.Windows.Forms.Button
+    $btnDrvSub3.Text = "Drivers Online"
+    $btnDrvSub3.Location = New-Object System.Drawing.Point(587, 0)
+    $btnDrvSub3.Size = New-Object System.Drawing.Size(285, 32)
+    $btnDrvSub3.FlatStyle = "Flat"; $btnDrvSub3.FlatAppearance.BorderSize = 0; $btnDrvSub3.Font = $fontSec
+    $tabPanelDrivers.Controls.Add($btnDrvSub3)
+
     $tabPanel1 = New-Object System.Windows.Forms.Panel
-    $tabPanel1.Location = New-Object System.Drawing.Point(16, 130)
-    $tabPanel1.Size = New-Object System.Drawing.Size(872, 554)
+    $tabPanel1.Location = New-Object System.Drawing.Point(0, 40)
+    $tabPanel1.Size = New-Object System.Drawing.Size(872, 514)
     $tabPanel1.BackColor = $bgMain
-    $form.Controls.Add($tabPanel1)
+    $tabPanelDrivers.Controls.Add($tabPanel1)
 
     $tabPanel2 = New-Object System.Windows.Forms.Panel
-    $tabPanel2.Location = New-Object System.Drawing.Point(16, 130)
-    $tabPanel2.Size = New-Object System.Drawing.Size(872, 554)
+    $tabPanel2.Location = New-Object System.Drawing.Point(0, 40)
+    $tabPanel2.Size = New-Object System.Drawing.Size(872, 514)
     $tabPanel2.BackColor = $bgMain
     $tabPanel2.Visible = $false
-    $form.Controls.Add($tabPanel2)
+    $tabPanelDrivers.Controls.Add($tabPanel2)
+
+    $tabPanelOnline = New-Object System.Windows.Forms.Panel
+    $tabPanelOnline.Location = New-Object System.Drawing.Point(0, 40)
+    $tabPanelOnline.Size = New-Object System.Drawing.Size(872, 514)
+    $tabPanelOnline.BackColor = $bgMain
+    $tabPanelOnline.Visible = $false
+    $tabPanelDrivers.Controls.Add($tabPanelOnline)
 
     $tabPanel3 = New-Object System.Windows.Forms.Panel
     $tabPanel3.Location = New-Object System.Drawing.Point(16, 130)
@@ -2291,9 +2570,16 @@ function Show-DriverBackupGUI {
     $lblCount1.Location = New-Object System.Drawing.Point(528, 98); $lblCount1.AutoSize = $true
     $pnlTop1.Controls.Add($lblCount1)
 
+    $btnReloadDrivers1 = New-Object System.Windows.Forms.Button
+    $btnReloadDrivers1.Text = "Recarregar Lista"; $btnReloadDrivers1.BackColor = $bgInput; $btnReloadDrivers1.ForeColor = $fgText
+    $btnReloadDrivers1.FlatStyle = "Flat"; $btnReloadDrivers1.FlatAppearance.BorderColor = $borderCol
+    $btnReloadDrivers1.Location = New-Object System.Drawing.Point(718, 93); $btnReloadDrivers1.Size = New-Object System.Drawing.Size(140, 28)
+    $btnReloadDrivers1.Visible = $false
+    $pnlTop1.Controls.Add($btnReloadDrivers1)
+
     $chkList1 = New-Object System.Windows.Forms.CheckedListBox
     $chkList1.Location = New-Object System.Drawing.Point(0, 140)
-    $chkList1.Size = New-Object System.Drawing.Size(872, 186)
+    $chkList1.Size = New-Object System.Drawing.Size(872, 216)
     $chkList1.BackColor = $bgConsole; $chkList1.ForeColor = $fgText
     $chkList1.BorderStyle = "FixedSingle"; $chkList1.CheckOnClick = $true
     $tabPanel1.Controls.Add($chkList1)
@@ -2304,7 +2590,7 @@ function Show-DriverBackupGUI {
     $lblLoading1.ForeColor = $accent
     $lblLoading1.BackColor = $bgConsole
     $lblLoading1.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $lblLoading1.Location = New-Object System.Drawing.Point(10, 195)
+    $lblLoading1.Location = New-Object System.Drawing.Point(10, 215)
     $lblLoading1.Size = New-Object System.Drawing.Size(852, 60)
     $lblLoading1.Visible = $false
     $tabPanel1.Controls.Add($lblLoading1)
@@ -2317,47 +2603,41 @@ function Show-DriverBackupGUI {
     $btnLoadDrivers1.Font = $fontSec
     $btnLoadDrivers1.FlatStyle = "Flat"
     $btnLoadDrivers1.FlatAppearance.BorderSize = 0
-    $btnLoadDrivers1.Location = New-Object System.Drawing.Point(306, 213)
+    $btnLoadDrivers1.Location = New-Object System.Drawing.Point(306, 228)
     $btnLoadDrivers1.Size = New-Object System.Drawing.Size(260, 40)
     $tabPanel1.Controls.Add($btnLoadDrivers1)
     $btnLoadDrivers1.BringToFront()
 
-    $pnlOpts1 = New-Object System.Windows.Forms.Panel
-    $pnlOpts1.Location = New-Object System.Drawing.Point(0, 334)
-    $pnlOpts1.Size = New-Object System.Drawing.Size(872, 62)
-    $pnlOpts1.BackColor = $bgCard
-    $tabPanel1.Controls.Add($pnlOpts1)
-
-    $chkOpen1 = New-Object System.Windows.Forms.CheckBox
-    $chkOpen1.Text = "Abrir pasta automaticamente ao concluir"
-    $chkOpen1.ForeColor = $fgText; $chkOpen1.Location = New-Object System.Drawing.Point(14, 10); $chkOpen1.AutoSize = $true
-    $pnlOpts1.Controls.Add($chkOpen1)
-
-    $chkWarn1 = New-Object System.Windows.Forms.CheckBox
-    $chkWarn1.Text = "Alertar se o destino estiver na unidade do sistema ($($env:SystemDrive))"
-    $chkWarn1.ForeColor = $fgText; $chkWarn1.Checked = $true; $chkWarn1.Location = New-Object System.Drawing.Point(14, 34); $chkWarn1.AutoSize = $true
-    $pnlOpts1.Controls.Add($chkWarn1)
-
     $btnStart1 = New-Object System.Windows.Forms.Button
     $btnStart1.Text = "Iniciar Backup"; $btnStart1.BackColor = $accent; $btnStart1.ForeColor = [System.Drawing.Color]::White
     $btnStart1.Font = $fontSec; $btnStart1.FlatStyle = "Flat"; $btnStart1.FlatAppearance.BorderSize = 0
-    $btnStart1.Location = New-Object System.Drawing.Point(0, 404); $btnStart1.Size = New-Object System.Drawing.Size(200, 36)
+    $btnStart1.Location = New-Object System.Drawing.Point(0, 364); $btnStart1.Size = New-Object System.Drawing.Size(155, 36)
     $tabPanel1.Controls.Add($btnStart1)
 
     $btnOpen1 = New-Object System.Windows.Forms.Button
     $btnOpen1.Text = "Abrir Pasta"; $btnOpen1.BackColor = $bgInput; $btnOpen1.ForeColor = $fgText
     $btnOpen1.FlatStyle = "Flat"; $btnOpen1.FlatAppearance.BorderColor = $borderCol
-    $btnOpen1.Location = New-Object System.Drawing.Point(212, 404); $btnOpen1.Size = New-Object System.Drawing.Size(120, 36); $btnOpen1.Visible = $false
+    $btnOpen1.Location = New-Object System.Drawing.Point(163, 364); $btnOpen1.Size = New-Object System.Drawing.Size(105, 36); $btnOpen1.Visible = $false
     $tabPanel1.Controls.Add($btnOpen1)
 
     $btnInfo1 = New-Object System.Windows.Forms.Button
     $btnInfo1.Text = "Ver Informa$([char]0x00E7)$([char]0x00F5)es"; $btnInfo1.BackColor = $bgInput; $btnInfo1.ForeColor = $fgText
     $btnInfo1.FlatStyle = "Flat"; $btnInfo1.FlatAppearance.BorderColor = $borderCol
-    $btnInfo1.Location = New-Object System.Drawing.Point(344, 404); $btnInfo1.Size = New-Object System.Drawing.Size(155, 36); $btnInfo1.Visible = $false
+    $btnInfo1.Location = New-Object System.Drawing.Point(276, 364); $btnInfo1.Size = New-Object System.Drawing.Size(140, 36); $btnInfo1.Visible = $false
     $tabPanel1.Controls.Add($btnInfo1)
 
+    $chkOpen1 = New-Object System.Windows.Forms.CheckBox
+    $chkOpen1.Text = "Abrir pasta ao concluir"
+    $chkOpen1.ForeColor = $fgText; $chkOpen1.Location = New-Object System.Drawing.Point(428, 372); $chkOpen1.AutoSize = $true
+    $tabPanel1.Controls.Add($chkOpen1)
+
+    $chkWarn1 = New-Object System.Windows.Forms.CheckBox
+    $chkWarn1.Text = "Alertar backup na unidade $($env:SystemDrive)"
+    $chkWarn1.ForeColor = $fgText; $chkWarn1.Checked = $true; $chkWarn1.Location = New-Object System.Drawing.Point(622, 372); $chkWarn1.AutoSize = $true
+    $tabPanel1.Controls.Add($chkWarn1)
+
     $progBg1 = New-Object System.Windows.Forms.Panel
-    $progBg1.Location = New-Object System.Drawing.Point(0, 448); $progBg1.Size = New-Object System.Drawing.Size(872, 8); $progBg1.BackColor = $bgInput
+    $progBg1.Location = New-Object System.Drawing.Point(0, 408); $progBg1.Size = New-Object System.Drawing.Size(872, 8); $progBg1.BackColor = $bgInput
     $tabPanel1.Controls.Add($progBg1)
 
     $progFill1 = New-Object System.Windows.Forms.Panel
@@ -2367,7 +2647,7 @@ function Show-DriverBackupGUI {
     $txtOut1 = New-Object System.Windows.Forms.TextBox
     $txtOut1.Multiline = $true; $txtOut1.ReadOnly = $true; $txtOut1.ScrollBars = "None"
     $txtOut1.BackColor = $bgConsole; $txtOut1.ForeColor = $fgText; $txtOut1.Font = $fontMono; $txtOut1.BorderStyle = "FixedSingle"
-    $txtOut1.Location = New-Object System.Drawing.Point(0, 462); $txtOut1.Size = New-Object System.Drawing.Size(872, 88)
+    $txtOut1.Location = New-Object System.Drawing.Point(0, 422); $txtOut1.Size = New-Object System.Drawing.Size(872, 88)
     $txtOut1.Text = "Carregando drivers do sistema..."
     $txtOut1.Add_TextChanged({
             $lines = $txtOut1.Lines.Count
@@ -2618,7 +2898,7 @@ function Show-DriverBackupGUI {
 
     $chkList2 = New-Object System.Windows.Forms.CheckedListBox
     $chkList2.Location = New-Object System.Drawing.Point(0, 110)
-    $chkList2.Size = New-Object System.Drawing.Size(872, 260)
+    $chkList2.Size = New-Object System.Drawing.Size(872, 220)
     $chkList2.BackColor = $bgConsole; $chkList2.ForeColor = $fgText
     $chkList2.BorderStyle = "FixedSingle"; $chkList2.CheckOnClick = $true
     $tabPanel2.Controls.Add($chkList2)
@@ -2626,19 +2906,25 @@ function Show-DriverBackupGUI {
     $btnRestoreAll = New-Object System.Windows.Forms.Button
     $btnRestoreAll.Text = "Restaurar Tudo"; $btnRestoreAll.BackColor = $accent; $btnRestoreAll.ForeColor = [System.Drawing.Color]::White
     $btnRestoreAll.Font = $fontSec; $btnRestoreAll.FlatStyle = "Flat"; $btnRestoreAll.FlatAppearance.BorderSize = 0
-    $btnRestoreAll.Location = New-Object System.Drawing.Point(0, 380); $btnRestoreAll.Size = New-Object System.Drawing.Size(190, 36)
+    $btnRestoreAll.Location = New-Object System.Drawing.Point(0, 340); $btnRestoreAll.Size = New-Object System.Drawing.Size(190, 36)
     $btnRestoreAll.Enabled = $false
     $tabPanel2.Controls.Add($btnRestoreAll)
 
     $btnRestoreSel = New-Object System.Windows.Forms.Button
     $btnRestoreSel.Text = "Restaurar Selecionados"; $btnRestoreSel.BackColor = $bgInput; $btnRestoreSel.ForeColor = $fgText
     $btnRestoreSel.Font = $fontSec; $btnRestoreSel.FlatStyle = "Flat"; $btnRestoreSel.FlatAppearance.BorderColor = $borderCol
-    $btnRestoreSel.Location = New-Object System.Drawing.Point(202, 380); $btnRestoreSel.Size = New-Object System.Drawing.Size(210, 36)
+    $btnRestoreSel.Location = New-Object System.Drawing.Point(202, 340); $btnRestoreSel.Size = New-Object System.Drawing.Size(210, 36)
     $btnRestoreSel.Enabled = $false
     $tabPanel2.Controls.Add($btnRestoreSel)
 
+    $chkRestorePt2 = New-Object System.Windows.Forms.CheckBox
+    $chkRestorePt2.Text = "Criar ponto de restaura$([char]0x00E7)$([char]0x00E3)o"
+    $chkRestorePt2.ForeColor = $fgText; $chkRestorePt2.Checked = $true
+    $chkRestorePt2.Location = New-Object System.Drawing.Point(428, 348); $chkRestorePt2.AutoSize = $true
+    $tabPanel2.Controls.Add($chkRestorePt2)
+
     $progBg2 = New-Object System.Windows.Forms.Panel
-    $progBg2.Location = New-Object System.Drawing.Point(0, 424); $progBg2.Size = New-Object System.Drawing.Size(872, 8); $progBg2.BackColor = $bgInput
+    $progBg2.Location = New-Object System.Drawing.Point(0, 384); $progBg2.Size = New-Object System.Drawing.Size(872, 8); $progBg2.BackColor = $bgInput
     $tabPanel2.Controls.Add($progBg2)
 
     $progFill2 = New-Object System.Windows.Forms.Panel
@@ -2648,7 +2934,7 @@ function Show-DriverBackupGUI {
     $txtOut2 = New-Object System.Windows.Forms.TextBox
     $txtOut2.Multiline = $true; $txtOut2.ReadOnly = $true; $txtOut2.ScrollBars = "None"
     $txtOut2.BackColor = $bgConsole; $txtOut2.ForeColor = $fgText; $txtOut2.Font = $fontMono; $txtOut2.BorderStyle = "FixedSingle"
-    $txtOut2.Location = New-Object System.Drawing.Point(0, 438); $txtOut2.Size = New-Object System.Drawing.Size(872, 112)
+    $txtOut2.Location = New-Object System.Drawing.Point(0, 398); $txtOut2.Size = New-Object System.Drawing.Size(872, 112)
     $txtOut2.Text = "Selecione uma pasta de backup v$([char]0x00E1)lida (com info-backup.txt) para restaurar."
     $txtOut2.Add_TextChanged({
             $lines = $txtOut2.Lines.Count
@@ -2657,36 +2943,53 @@ function Show-DriverBackupGUI {
     $tabPanel2.Controls.Add($txtOut2)
 
     $script:RestoreDrivers2 = @(); $script:CheckedMap2 = @{}
+    $updateSelectionUi2 = {
+        $selTotal = @($script:CheckedMap2.Values | Where-Object { $_ -eq $true }).Count
+        $lblCount2.Text = "Selecionados: $selTotal"
+        $hasLoaded = (@($script:RestoreDrivers2).Count -gt 0)
+        $btnRestoreAll.Enabled = $hasLoaded
+        $btnRestoreSel.Enabled = ($hasLoaded -and $selTotal -gt 0)
+        if ($btnRestoreSel.Enabled) {
+            $btnRestoreSel.BackColor = $accent
+            $btnRestoreSel.ForeColor = [System.Drawing.Color]::White
+            $btnRestoreSel.FlatAppearance.BorderSize = 0
+        }
+        else {
+            $btnRestoreSel.BackColor = $bgInput
+            $btnRestoreSel.ForeColor = $fgMuted
+            $btnRestoreSel.FlatAppearance.BorderSize = 1
+            $btnRestoreSel.FlatAppearance.BorderColor = $borderCol
+        }
+    }
+
     $refreshList2 = {
         $chkList2.Items.Clear()
         $catFilter = $cmbCat2.SelectedItem.ToString()
-        foreach ($d in $script:RestoreDrivers2) {
+        foreach ($d in @($script:RestoreDrivers2)) {
             if ($catFilter -eq "Todos" -or $d.Category -eq $catFilter) {
                 $isChk = [bool]($script:CheckedMap2[$d.FullPath])
                 $chkList2.Items.Add($d.DisplayLabel, $isChk) | Out-Null
             }
         }
-        $selTotal = ($script:CheckedMap2.Values | Where-Object { $_ -eq $true }).Count
-        $lblCount2.Text = "Selecionados: $selTotal"
+        & $updateSelectionUi2
     }
 
     $chkList2.Add_ItemCheck({
             param($s, $e)
             $label = $chkList2.Items[$e.Index].ToString()
-            $drvObj = $script:RestoreDrivers2 | Where-Object { $_.DisplayLabel -eq $label } | Select-Object -First 1
+            $drvObj = @($script:RestoreDrivers2) | Where-Object { $_.DisplayLabel -eq $label } | Select-Object -First 1
             if ($drvObj) { $script:CheckedMap2[$drvObj.FullPath] = ($e.NewValue -eq [System.Windows.Forms.CheckState]::Checked) }
-            $selTotal = ($script:CheckedMap2.Values | Where-Object { $_ -eq $true }).Count
-            $lblCount2.Text = "Selecionados: $selTotal"
+            & $updateSelectionUi2
         })
     $cmbCat2.OnSelect({ & $refreshList2 })
     $btnMarkAll2.Add_Click({
             $catFilter = $cmbCat2.SelectedItem.ToString()
-            foreach ($d in $script:RestoreDrivers2) { if ($catFilter -eq "Todos" -or $d.Category -eq $catFilter) { $script:CheckedMap2[$d.FullPath] = $true } }
+            foreach ($d in @($script:RestoreDrivers2)) { if ($catFilter -eq "Todos" -or $d.Category -eq $catFilter) { $script:CheckedMap2[$d.FullPath] = $true } }
             & $refreshList2
         })
     $btnUnmarkAll2.Add_Click({
             $catFilter = $cmbCat2.SelectedItem.ToString()
-            foreach ($d in $script:RestoreDrivers2) { if ($catFilter -eq "Todos" -or $d.Category -eq $catFilter) { $script:CheckedMap2[$d.FullPath] = $false } }
+            foreach ($d in @($script:RestoreDrivers2)) { if ($catFilter -eq "Todos" -or $d.Category -eq $catFilter) { $script:CheckedMap2[$d.FullPath] = $false } }
             & $refreshList2
         })
 
@@ -2700,65 +3003,954 @@ function Show-DriverBackupGUI {
                     return
                 }
                 $txtSrc2.Text = $res.ResolvedFolder
-                $script:RestoreDrivers2 = $res.Drivers
+                $script:RestoreDrivers2 = @($res.Drivers)
                 $script:CheckedMap2 = @{}
                 & $refreshList2
-                $btnRestoreAll.Enabled = ($script:RestoreDrivers2.Count -gt 0)
-                $btnRestoreSel.Enabled = ($script:RestoreDrivers2.Count -gt 0)
-                $txtOut2.Text = "Backup validado! $($script:RestoreDrivers2.Count) pacote(s) encontrado(s) em $($res.ResolvedFolder)."
+                $txtOut2.Text = "Backup validado! $(@($script:RestoreDrivers2).Count) pacote(s) encontrado(s) em $($res.ResolvedFolder)."
             }
         })
 
-    $timer2 = New-Object System.Windows.Forms.Timer; $timer2.Interval = 300
-    $script:Proc2 = $null; $script:TmpOut2 = $null; $script:TmpErr2 = $null; $script:TmpBat2 = $null
+    $timer2 = New-Object System.Windows.Forms.Timer; $timer2.Interval = 250
+    $script:BgRestorePS2 = $null; $script:BgRestoreAsync2 = $null; $script:BgRestoreRS2 = $null
 
     $startRestore = {
         param([string]$Mode, [string[]]$InfPaths)
-        $c = [System.Windows.Forms.MessageBox]::Show("Confirma a instala$([char]0x00E7)$([char]0x00E3)o dos drivers no sistema atual?", "Confirmar Restaura$([char]0x00E7)$([char]0x00E3)o", "YesNo", "Question")
+        $targetPaths = @($InfPaths)
+        if ($Mode -eq "ALL") {
+            $targetPaths = @(@($script:RestoreDrivers2) | ForEach-Object { $_.FullPath })
+        }
+        if ($targetPaths.Count -eq 0) {
+            [System.Windows.Forms.MessageBox]::Show("Nenhum pacote de driver dispon$([char]0x00ED)vel para restaura$([char]0x00E7)$([char]0x00E3)o.", "Aviso", "OK", "Information") | Out-Null
+            return
+        }
+
+        $c = [System.Windows.Forms.MessageBox]::Show("Confirma a instala$([char]0x00E7)$([char]0x00E3)o de $($targetPaths.Count) pacote(s) de driver no sistema atual?", "Confirmar Restaura$([char]0x00E7)$([char]0x00E3)o", "YesNo", "Question")
         if ($c -ne "Yes") { return }
 
-        $script:TmpOut2 = [System.IO.Path]::GetTempFileName()
-        $script:TmpErr2 = [System.IO.Path]::GetTempFileName()
-        $btnRestoreAll.Enabled = $false; $btnRestoreSel.Enabled = $false; $btnBrowse2.Enabled = $false
-        $progFill2.Width = 40
-        $txtOut2.Text = "Restaurando drivers via pnputil.exe... Aguarde..."
+        $btnRestoreAll.Enabled = $false; $btnRestoreSel.Enabled = $false; $btnBrowse2.Enabled = $false; $chkRestorePt2.Enabled = $false
+        $progFill2.Width = 20
 
-        if ($Mode -eq "ALL") {
-            $folder = $txtSrc2.Text
-            $script:Proc2 = Start-Process -FilePath "pnputil.exe" -ArgumentList "/add-driver `"$folder\*.inf`" /subdirs /install" -RedirectStandardOutput $script:TmpOut2 -RedirectStandardError $script:TmpErr2 -NoNewWindow -PassThru
+        if ($chkRestorePt2.Checked) {
+            $txtOut2.Text = "Criando ponto de restaura$([char]0x00E7)$([char]0x00E3)o antes de restaurar os drivers... Aguarde..."
+            [System.Windows.Forms.Application]::DoEvents()
+            $rpRes2 = New-SystemRestorePointSafe -Description "CLI-Master-Win-Restaurar-Drivers"
+            $txtOut2.Text = "$($rpRes2.Message)`r`nRestaurando $($targetPaths.Count) pacote(s) de driver via pnputil.exe... Aguarde..."
+            [System.Windows.Forms.Application]::DoEvents()
         }
         else {
-            $script:TmpBat2 = [System.IO.Path]::ChangeExtension([System.IO.Path]::GetTempFileName(), ".cmd")
-            $cmds = @("@echo off") + ($InfPaths | ForEach-Object { "pnputil.exe /add-driver `"$_`" /install" })
-            [System.IO.File]::WriteAllLines($script:TmpBat2, $cmds, [System.Text.Encoding]::GetEncoding(850))
-            $script:Proc2 = Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"$($script:TmpBat2)`"" -RedirectStandardOutput $script:TmpOut2 -RedirectStandardError $script:TmpErr2 -NoNewWindow -PassThru
+            $txtOut2.Text = "Restaurando $($targetPaths.Count) pacote(s) de driver via pnputil.exe... Aguarde..."
         }
+        $progFill2.Width = 40
+
+        $rs = [runspacefactory]::CreateRunspace()
+        $rs.Open()
+        $ps = [powershell]::Create()
+        $ps.Runspace = $rs
+        [void]$ps.AddScript({
+                param([string[]]$Paths)
+                $pnpExe = Join-Path $env:SystemRoot "System32\pnputil.exe"
+                if (-not (Test-Path -LiteralPath $pnpExe)) { $pnpExe = "pnputil.exe" }
+                $logs = New-Object System.Collections.Generic.List[string]
+                $lastCode = 0
+                foreach ($inf in $Paths) {
+                    $infName = [System.IO.Path]::GetFileName($inf)
+                    [void]$logs.Add(">> Instalando: $infName")
+                    try {
+                        $outLines = & $pnpExe /add-driver "$inf" /install 2>&1
+                        $code = $LASTEXITCODE
+                        if ($code -ne 0) { $lastCode = $code }
+                        foreach ($line in $outLines) {
+                            $txtLine = "$line".Trim()
+                            if ($txtLine -ne "") { [void]$logs.Add("   $txtLine") }
+                        }
+                        [void]$logs.Add("   Status (ExitCode): $code")
+                    }
+                    catch {
+                        $lastCode = 1
+                        [void]$logs.Add("   Erro: $($_.Exception.Message)")
+                    }
+                    [void]$logs.Add("")
+                }
+                return [PSCustomObject]@{
+                    ExitCode = $lastCode
+                    Output   = ($logs -join "`r`n").Trim()
+                }
+            }).AddArgument($targetPaths)
+
+        $script:BgRestoreRS2 = $rs
+        $script:BgRestorePS2 = $ps
+        $script:BgRestoreAsync2 = $ps.BeginInvoke()
         $timer2.Start()
     }
 
     $btnRestoreAll.Add_Click({ & $startRestore -Mode "ALL" -InfPaths @() })
     $btnRestoreSel.Add_Click({
-            $sel = ($script:RestoreDrivers2 | Where-Object { $script:CheckedMap2[$_.FullPath] -eq $true }).FullPath
-            if (-not $sel -or $sel.Count -eq 0) {
+            $sel = @(@($script:RestoreDrivers2) | Where-Object { $script:CheckedMap2[$_.FullPath] -eq $true } | ForEach-Object { $_.FullPath })
+            if ($sel.Count -eq 0) {
                 [System.Windows.Forms.MessageBox]::Show("Marque pelo menos um driver para restaurar.", "Aviso", "OK", "Information") | Out-Null; return
             }
             & $startRestore -Mode "SEL" -InfPaths $sel
         })
 
     $timer2.Add_Tick({
-            if ($script:Proc2 -and (-not $script:Proc2.HasExited)) {
+            if ($script:BgRestoreAsync2 -and (-not $script:BgRestoreAsync2.IsCompleted)) {
                 $progFill2.Width = if ($progFill2.Width -lt ($progBg2.Width - 32)) { $progFill2.Width + 14 } else { 60 }
+                return
             }
-            if ($script:Proc2 -and $script:Proc2.HasExited) {
+            if ($script:BgRestoreAsync2 -and $script:BgRestoreAsync2.IsCompleted) {
                 $timer2.Stop()
-                $exitCode = $script:Proc2.ExitCode
-                $oemEnc = [System.Text.Encoding]::GetEncoding(850)
-                $out = if (Test-Path -LiteralPath $script:TmpOut2) { [System.IO.File]::ReadAllText($script:TmpOut2, $oemEnc) } else { "" }
-                $err = if (Test-Path -LiteralPath $script:TmpErr2) { [System.IO.File]::ReadAllText($script:TmpErr2, $oemEnc) } else { "" }
-                Remove-Item -LiteralPath $script:TmpOut2, $script:TmpErr2, $script:TmpBat2 -Force -ErrorAction SilentlyContinue
+                $resObj = $null
+                try { $resObj = $script:BgRestorePS2.EndInvoke($script:BgRestoreAsync2) | Select-Object -First 1 } catch {}
+                try { if ($script:BgRestorePS2) { $script:BgRestorePS2.Dispose() } } catch {}
+                try { if ($script:BgRestoreRS2) { $script:BgRestoreRS2.Close(); $script:BgRestoreRS2.Dispose() } } catch {}
+                $script:BgRestoreAsync2 = $null
+
                 $progFill2.Width = 872
-                $btnRestoreAll.Enabled = $true; $btnRestoreSel.Enabled = $true; $btnBrowse2.Enabled = $true
-                $txtOut2.Text = "Restaura$([char]0x00E7)$([char]0x00E3)o finalizada (C$([char]0x00F3)digo: $exitCode).`r`n" + (($out + "`r`n" + $err).Trim())
+                $btnBrowse2.Enabled = $true
+                $chkRestorePt2.Enabled = $true
+                & $updateSelectionUi2
+
+                if ($resObj) {
+                    $txtOut2.Text = "Restaura$([char]0x00E7)$([char]0x00E3)o finalizada (C$([char]0x00F3)digo: $($resObj.ExitCode)).`r`n`r`n$($resObj.Output)"
+                }
+                else {
+                    $txtOut2.Text = "Restaura$([char]0x00E7)$([char]0x00E3)o conclu$([char]0x00ED)da, mas n$([char]0x00E3)o foi poss$([char]0x00ED)vel capturar a sa$([char]0x00ED)da do pnputil."
+                }
+            }
+        })
+
+    # ==========================================================================
+    # SUB-ABA 3 DE DRIVERS: DRIVERS ONLINE (WINDOWS UPDATE CONTROLADO)
+    # ==========================================================================
+    $pnlOfflineOn = New-Object System.Windows.Forms.Panel
+    $pnlOfflineOn.Location = New-Object System.Drawing.Point(0, 0)
+    $pnlOfflineOn.Size = New-Object System.Drawing.Size(872, 514)
+    $pnlOfflineOn.BackColor = $bgCard
+    $pnlOfflineOn.Visible = $false
+    $tabPanelOnline.Controls.Add($pnlOfflineOn)
+
+    $lblOffTitleOn = New-Object System.Windows.Forms.Label
+    $lblOffTitleOn.Text = "Sem Conex$([char]0x00E3)o com a Internet"
+    $lblOffTitleOn.Font = $fontTitle; $lblOffTitleOn.ForeColor = [System.Drawing.Color]::FromArgb(235, 175, 45)
+    $lblOffTitleOn.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $lblOffTitleOn.Location = New-Object System.Drawing.Point(40, 145); $lblOffTitleOn.Size = New-Object System.Drawing.Size(792, 34)
+    $pnlOfflineOn.Controls.Add($lblOffTitleOn)
+
+    $lblOffDescOn = New-Object System.Windows.Forms.Label
+    $lblOffDescOn.Text = "N$([char]0x00E3)o foi poss$([char]0x00ED)vel conectar aos servidores da Microsoft.`r`n`r`nConecte-se a uma rede com acesso $([char]0x00E0) internet (cabo Ethernet ou Wi-Fi) para buscar drivers online.`r`nCaso voc$([char]0x00EA) j$([char]0x00E1) tenha um backup salvo anteriormente, utilize a sub-aba 'Restaurar' para instalar o driver de rede primeiro."
+    $lblOffDescOn.Font = $fontNorm; $lblOffDescOn.ForeColor = $fgText
+    $lblOffDescOn.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $lblOffDescOn.Location = New-Object System.Drawing.Point(60, 190); $lblOffDescOn.Size = New-Object System.Drawing.Size(752, 95)
+    $pnlOfflineOn.Controls.Add($lblOffDescOn)
+
+    $btnRetryNetOn = New-Object System.Windows.Forms.Button
+    $btnRetryNetOn.Text = "Verificar Novamente"; $btnRetryNetOn.BackColor = $accent; $btnRetryNetOn.ForeColor = [System.Drawing.Color]::White
+    $btnRetryNetOn.Font = $fontSec; $btnRetryNetOn.FlatStyle = "Flat"; $btnRetryNetOn.FlatAppearance.BorderSize = 0
+    $btnRetryNetOn.Location = New-Object System.Drawing.Point(336, 302); $btnRetryNetOn.Size = New-Object System.Drawing.Size(200, 38)
+    $pnlOfflineOn.Controls.Add($btnRetryNetOn)
+
+    $pnlMainOn = New-Object System.Windows.Forms.Panel
+    $pnlMainOn.Location = New-Object System.Drawing.Point(0, 0)
+    $pnlMainOn.Size = New-Object System.Drawing.Size(872, 514)
+    $pnlMainOn.BackColor = $bgMain
+    $tabPanelOnline.Controls.Add($pnlMainOn)
+
+    $pnlTopOn = New-Object System.Windows.Forms.Panel
+    $pnlTopOn.Location = New-Object System.Drawing.Point(0, 0)
+    $pnlTopOn.Size = New-Object System.Drawing.Size(872, 102)
+    $pnlTopOn.BackColor = $bgCard
+    $pnlMainOn.Controls.Add($pnlTopOn)
+
+    $lblTitleOn = New-Object System.Windows.Forms.Label
+    $lblTitleOn.Text = "1. Buscar Drivers Oficiais Compat$([char]0x00ED)veis (Windows Update Controlado)"
+    $lblTitleOn.Font = $fontSec; $lblTitleOn.ForeColor = $fgText
+    $lblTitleOn.Location = New-Object System.Drawing.Point(14, 10); $lblTitleOn.AutoSize = $true
+    $pnlTopOn.Controls.Add($lblTitleOn)
+
+    $btnSearchOn = New-Object System.Windows.Forms.Button
+    $btnSearchOn.Text = "Buscar Drivers Online"; $btnSearchOn.BackColor = $accent; $btnSearchOn.ForeColor = [System.Drawing.Color]::White
+    $btnSearchOn.Font = $fontSec; $btnSearchOn.FlatStyle = "Flat"; $btnSearchOn.FlatAppearance.BorderSize = 0
+    $btnSearchOn.Location = New-Object System.Drawing.Point(14, 34); $btnSearchOn.Size = New-Object System.Drawing.Size(210, 28)
+    $pnlTopOn.Controls.Add($btnSearchOn)
+
+    $lblShieldHintOn = New-Object System.Windows.Forms.Label
+    $lblShieldHintOn.Text = "Blindagem ativa: bloqueia updates autom$([char]0x00E1)ticos e restaura o estado original ao final."
+    $lblShieldHintOn.ForeColor = $fgMuted
+    $lblShieldHintOn.Location = New-Object System.Drawing.Point(236, 40); $lblShieldHintOn.Size = New-Object System.Drawing.Size(622, 20)
+    $pnlTopOn.Controls.Add($lblShieldHintOn)
+
+    $lblCatOn = New-Object System.Windows.Forms.Label
+    $lblCatOn.Text = "Categoria:"; $lblCatOn.ForeColor = $fgMuted; $lblCatOn.Location = New-Object System.Drawing.Point(14, 72); $lblCatOn.AutoSize = $true
+    $pnlTopOn.Controls.Add($lblCatOn)
+
+    $cmbCatOn = New-StyledComboBox -X 94 -Y 68 -Width 148 -Height 26 -BgInput $bgInput -FgText $fgText -BorderColor $borderCol -Accent $accent
+    $cmbCatOn.AddItems(@("Todos", "V$([char]0x00ED)deo", "Rede", "$([char]0x00C1)udio", "Bluetooth", "Firmware / BIOS", "Outros"))
+    $cmbCatOn.SetIndex(0)
+    $pnlTopOn.Controls.Add($cmbCatOn.Control)
+
+    $btnMarkAllOn = New-Object System.Windows.Forms.Button
+    $btnMarkAllOn.Text = "Marcar Todos"; $btnMarkAllOn.BackColor = $bgInput; $btnMarkAllOn.ForeColor = $fgText
+    $btnMarkAllOn.FlatStyle = "Flat"; $btnMarkAllOn.FlatAppearance.BorderColor = $borderCol
+    $btnMarkAllOn.Location = New-Object System.Drawing.Point(254, 67); $btnMarkAllOn.Size = New-Object System.Drawing.Size(112, 28)
+    $pnlTopOn.Controls.Add($btnMarkAllOn)
+
+    $btnUnmarkAllOn = New-Object System.Windows.Forms.Button
+    $btnUnmarkAllOn.Text = "Desmarcar Todos"; $btnUnmarkAllOn.BackColor = $bgInput; $btnUnmarkAllOn.ForeColor = $fgText
+    $btnUnmarkAllOn.FlatStyle = "Flat"; $btnUnmarkAllOn.FlatAppearance.BorderColor = $borderCol
+    $btnUnmarkAllOn.Location = New-Object System.Drawing.Point(374, 67); $btnUnmarkAllOn.Size = New-Object System.Drawing.Size(142, 28)
+    $pnlTopOn.Controls.Add($btnUnmarkAllOn)
+
+    $chkRestorePtOn = New-Object System.Windows.Forms.CheckBox
+    $chkRestorePtOn.Text = "Criar ponto de restaura$([char]0x00E7)$([char]0x00E3)o"
+    $chkRestorePtOn.ForeColor = $fgText; $chkRestorePtOn.Checked = $true
+    $chkRestorePtOn.Location = New-Object System.Drawing.Point(526, 71); $chkRestorePtOn.AutoSize = $true
+    $pnlTopOn.Controls.Add($chkRestorePtOn)
+
+    $lblCountOn = New-Object System.Windows.Forms.Label
+    $lblCountOn.Text = "Selecionados: 0"; $lblCountOn.ForeColor = $accentOk; $lblCountOn.Font = $fontSec
+    $lblCountOn.Location = New-Object System.Drawing.Point(726, 72); $lblCountOn.AutoSize = $true
+    $pnlTopOn.Controls.Add($lblCountOn)
+
+    $chkListOn = New-Object System.Windows.Forms.CheckedListBox
+    $chkListOn.Location = New-Object System.Drawing.Point(0, 110)
+    $chkListOn.Size = New-Object System.Drawing.Size(872, 220)
+    $chkListOn.BackColor = $bgConsole; $chkListOn.ForeColor = $fgText
+    $chkListOn.BorderStyle = "FixedSingle"; $chkListOn.CheckOnClick = $true
+    $pnlMainOn.Controls.Add($chkListOn)
+
+    $lblLoadingOn = New-Object System.Windows.Forms.Label
+    $lblLoadingOn.Text = "Consultando drivers oficiais nos servidores Microsoft... Aguarde (15-45s)..."
+    $lblLoadingOn.Font = New-Object System.Drawing.Font("Segoe UI", 10.5, [System.Drawing.FontStyle]::Bold)
+    $lblLoadingOn.ForeColor = $accent
+    $lblLoadingOn.BackColor = $bgConsole
+    $lblLoadingOn.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $lblLoadingOn.Location = New-Object System.Drawing.Point(10, 185)
+    $lblLoadingOn.Size = New-Object System.Drawing.Size(852, 66)
+    $lblLoadingOn.Visible = $false
+    $pnlMainOn.Controls.Add($lblLoadingOn)
+    $lblLoadingOn.BringToFront()
+
+    $lblEmptyOn = New-Object System.Windows.Forms.Label
+    $lblEmptyOn.Text = "Nenhum driver pendente encontrado para este hardware."
+    $lblEmptyOn.Font = New-Object System.Drawing.Font("Segoe UI", 10.5, [System.Drawing.FontStyle]::Bold)
+    $lblEmptyOn.ForeColor = $fgMuted
+    $lblEmptyOn.BackColor = $bgConsole
+    $lblEmptyOn.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $lblEmptyOn.Location = New-Object System.Drawing.Point(10, 185)
+    $lblEmptyOn.Size = New-Object System.Drawing.Size(852, 66)
+    $lblEmptyOn.Visible = $false
+    $pnlMainOn.Controls.Add($lblEmptyOn)
+    $lblEmptyOn.BringToFront()
+
+    $btnInstallAllOn = New-Object System.Windows.Forms.Button
+    $btnInstallAllOn.Text = "Instalar Todos"; $btnInstallAllOn.BackColor = $accent; $btnInstallAllOn.ForeColor = [System.Drawing.Color]::White
+    $btnInstallAllOn.Font = $fontSec; $btnInstallAllOn.FlatStyle = "Flat"; $btnInstallAllOn.FlatAppearance.BorderSize = 0
+    $btnInstallAllOn.Location = New-Object System.Drawing.Point(0, 340); $btnInstallAllOn.Size = New-Object System.Drawing.Size(165, 36)
+    $btnInstallAllOn.Enabled = $false
+    $pnlMainOn.Controls.Add($btnInstallAllOn)
+
+    $btnInstallSelOn = New-Object System.Windows.Forms.Button
+    $btnInstallSelOn.Text = "Instalar Selecionados"; $btnInstallSelOn.BackColor = $bgInput; $btnInstallSelOn.ForeColor = $fgMuted
+    $btnInstallSelOn.Font = $fontSec; $btnInstallSelOn.FlatStyle = "Flat"; $btnInstallSelOn.FlatAppearance.BorderColor = $borderCol
+    $btnInstallSelOn.Location = New-Object System.Drawing.Point(175, 340); $btnInstallSelOn.Size = New-Object System.Drawing.Size(205, 36)
+    $btnInstallSelOn.Enabled = $false
+    $pnlMainOn.Controls.Add($btnInstallSelOn)
+
+    $btnExportListOn = New-Object System.Windows.Forms.Button
+    $btnExportListOn.Text = "Exportar Lista"; $btnExportListOn.BackColor = $bgInput; $btnExportListOn.ForeColor = $fgMuted
+    $btnExportListOn.Font = $fontSec; $btnExportListOn.FlatStyle = "Flat"; $btnExportListOn.FlatAppearance.BorderColor = $borderCol
+    $btnExportListOn.Location = New-Object System.Drawing.Point(390, 340); $btnExportListOn.Size = New-Object System.Drawing.Size(165, 36)
+    $btnExportListOn.Enabled = $false
+    $pnlMainOn.Controls.Add($btnExportListOn)
+
+    $btnExportLogOn = New-Object System.Windows.Forms.Button
+    $btnExportLogOn.Text = "Exportar Log"; $btnExportLogOn.BackColor = $bgInput; $btnExportLogOn.ForeColor = $fgMuted
+    $btnExportLogOn.Font = $fontSec; $btnExportLogOn.FlatStyle = "Flat"; $btnExportLogOn.FlatAppearance.BorderColor = $borderCol
+    $btnExportLogOn.Location = New-Object System.Drawing.Point(565, 340); $btnExportLogOn.Size = New-Object System.Drawing.Size(165, 36)
+    $btnExportLogOn.Enabled = $false
+    $pnlMainOn.Controls.Add($btnExportLogOn)
+
+    $progBgOn = New-Object System.Windows.Forms.Panel
+    $progBgOn.Location = New-Object System.Drawing.Point(0, 384); $progBgOn.Size = New-Object System.Drawing.Size(872, 8); $progBgOn.BackColor = $bgInput
+    $pnlMainOn.Controls.Add($progBgOn)
+
+    $progFillOn = New-Object System.Windows.Forms.Panel
+    $progFillOn.Location = New-Object System.Drawing.Point(0, 0); $progFillOn.Size = New-Object System.Drawing.Size(0, 8); $progFillOn.BackColor = $accent
+    $progBgOn.Controls.Add($progFillOn)
+
+    $txtOutOn = New-Object System.Windows.Forms.TextBox
+    $txtOutOn.Multiline = $true; $txtOutOn.ReadOnly = $true; $txtOutOn.ScrollBars = "None"
+    $txtOutOn.BackColor = $bgConsole; $txtOutOn.ForeColor = $fgText; $txtOutOn.Font = $fontMono; $txtOutOn.BorderStyle = "FixedSingle"
+    $txtOutOn.Location = New-Object System.Drawing.Point(0, 398); $txtOutOn.Size = New-Object System.Drawing.Size(872, 112)
+    $txtOutOn.Text = "Clique em 'Buscar Drivers Online' para consultar drivers oficiais compat$([char]0x00ED)veis com este hardware."
+    $txtOutOn.Add_TextChanged({
+            $lines = $txtOutOn.Lines.Count
+            $txtOutOn.ScrollBars = if ($lines -gt 5) { "Vertical" } else { "None" }
+            $txtOutOn.SelectionStart = $txtOutOn.Text.Length
+            $txtOutOn.ScrollToCaret()
+        })
+    $pnlMainOn.Controls.Add($txtOutOn)
+
+    $script:OnlineDrivers = @(); $script:CheckedMapOn = @{}
+    $script:OnlineBusy = $false; $script:ActiveWuOrigState = $null
+    $script:LastInstallReportOn = $null
+
+    $setOnlineBusyUi = {
+        param([bool]$Busy)
+        $script:OnlineBusy = $Busy
+        $cmbTheme.Control.Enabled = (-not $Busy)
+        $btnSearchOn.Enabled = (-not $Busy)
+        $btnMarkAllOn.Enabled = (-not $Busy)
+        $btnUnmarkAllOn.Enabled = (-not $Busy)
+        $chkRestorePtOn.Enabled = (-not $Busy)
+        $chkListOn.Enabled = (-not $Busy)
+        if ($Busy) {
+            $btnInstallAllOn.Enabled = $false
+            $btnInstallSelOn.Enabled = $false
+            $btnExportListOn.Enabled = $false
+            $btnExportLogOn.Enabled = $false
+        }
+        else {
+            & $updateSelectionUiOn
+        }
+    }
+
+    $updateSelectionUiOn = {
+        $selTotal = @($script:CheckedMapOn.Values | Where-Object { $_ -eq $true }).Count
+        $lblCountOn.Text = "Selecionados: $selTotal"
+        $hasLoaded = (@($script:OnlineDrivers).Count -gt 0)
+        $btnInstallAllOn.Enabled = ($hasLoaded -and (-not $script:OnlineBusy))
+        $btnInstallSelOn.Enabled = ($hasLoaded -and ($selTotal -gt 0) -and (-not $script:OnlineBusy))
+        $btnExportListOn.Enabled = ($hasLoaded -and (-not $script:OnlineBusy))
+        $btnExportListOn.ForeColor = if ($btnExportListOn.Enabled) { $fgText } else { $fgMuted }
+        $btnExportLogOn.Enabled = ((-not [string]::IsNullOrWhiteSpace($script:LastInstallReportOn)) -and (-not $script:OnlineBusy))
+        $btnExportLogOn.ForeColor = if ($btnExportLogOn.Enabled) { $fgText } else { $fgMuted }
+        if ($btnInstallSelOn.Enabled) {
+            $btnInstallSelOn.BackColor = $accent
+            $btnInstallSelOn.ForeColor = [System.Drawing.Color]::White
+            $btnInstallSelOn.FlatAppearance.BorderSize = 0
+        }
+        else {
+            $btnInstallSelOn.BackColor = $bgInput
+            $btnInstallSelOn.ForeColor = $fgMuted
+            $btnInstallSelOn.FlatAppearance.BorderSize = 1
+            $btnInstallSelOn.FlatAppearance.BorderColor = $borderCol
+        }
+    }
+
+    $refreshListOn = {
+        $chkListOn.Items.Clear()
+        $catFilter = $cmbCatOn.SelectedItem.ToString()
+        foreach ($d in @($script:OnlineDrivers)) {
+            if ($catFilter -eq "Todos" -or $d.Category -eq $catFilter) {
+                $isChk = [bool]($script:CheckedMapOn[$d.UpdateId])
+                $chkListOn.Items.Add($d.DisplayLabel, $isChk) | Out-Null
+            }
+        }
+        & $updateSelectionUiOn
+    }
+
+    $chkListOn.Add_ItemCheck({
+            param($s, $e)
+            $label = $chkListOn.Items[$e.Index].ToString()
+            $drvObj = @($script:OnlineDrivers) | Where-Object { $_.DisplayLabel -eq $label } | Select-Object -First 1
+            if ($drvObj) { $script:CheckedMapOn[$drvObj.UpdateId] = ($e.NewValue -eq [System.Windows.Forms.CheckState]::Checked) }
+            & $updateSelectionUiOn
+        })
+    $cmbCatOn.OnSelect({ & $refreshListOn })
+    $btnMarkAllOn.Add_Click({
+            $catFilter = $cmbCatOn.SelectedItem.ToString()
+            foreach ($d in @($script:OnlineDrivers)) { if ($catFilter -eq "Todos" -or $d.Category -eq $catFilter) { $script:CheckedMapOn[$d.UpdateId] = $true } }
+            & $refreshListOn
+        })
+    $btnUnmarkAllOn.Add_Click({
+            $catFilter = $cmbCatOn.SelectedItem.ToString()
+            foreach ($d in @($script:OnlineDrivers)) { if ($catFilter -eq "Todos" -or $d.Category -eq $catFilter) { $script:CheckedMapOn[$d.UpdateId] = $false } }
+            & $refreshListOn
+        })
+
+    $checkInternetUiOn = {
+        $hasNet = Test-InternetConnectionFast
+        $pnlOfflineOn.Visible = (-not $hasNet)
+        $pnlMainOn.Visible = $hasNet
+        return $hasNet
+    }
+    $script:OnOnlineSubTabShown = {
+        if (-not $script:OnlineBusy) {
+            [void](& $checkInternetUiOn)
+        }
+    }
+    $btnRetryNetOn.Add_Click({
+            $btnRetryNetOn.Enabled = $false
+            $btnRetryNetOn.Text = "Verificando..."
+            [System.Windows.Forms.Application]::DoEvents()
+            $okNet = & $checkInternetUiOn
+            $btnRetryNetOn.Text = "Verificar Novamente"
+            $btnRetryNetOn.Enabled = $true
+            if (-not $okNet) {
+                [System.Windows.Forms.MessageBox]::Show("Ainda sem acesso $([char]0x00E0) internet. Verifique o cabo de rede ou Wi-Fi $([char]0x2014) ou, se voc$([char]0x00EA) j$([char]0x00E1) possui um backup salvo, instale o driver de rede pela sub-aba 'Restaurar'.", "Sem Conex$([char]0x00E3)o", "OK", "Warning") | Out-Null
+            }
+        })
+
+    $timerSearchOn = New-Object System.Windows.Forms.Timer; $timerSearchOn.Interval = 250
+    $script:BgSearchPSOn = $null; $script:BgSearchAsyncOn = $null; $script:BgSearchRSOn = $null
+
+    $btnSearchOn.Add_Click({
+            if (-not (& $checkInternetUiOn)) { return }
+            & $setOnlineBusyUi -Busy $true
+            $lblEmptyOn.Visible = $false
+            $lblLoadingOn.Visible = $true
+            $progFillOn.Width = 40
+
+            $origWu = Get-WindowsUpdateOriginalState
+            $script:ActiveWuOrigState = $origWu
+            $pauseInfo = if ($origWu.PauseDateStr) { "Pausa at$([char]0x00E9) $($origWu.PauseDateStr) detectada e preservada" } else { "Estado original do Windows Update salvo" }
+            $txtOutOn.Text = "[1/3] $pauseInfo.`r`n[2/3] Blindando Windows Update (AUOptions = 2) e consultando servidores Microsoft..."
+
+            $rs = [runspacefactory]::CreateRunspace()
+            $rs.Open()
+            $ps = [powershell]::Create()
+            $ps.Runspace = $rs
+            $fnResCat = ${function:Resolve-WuDriverCategory}.ToString()
+            $fnEnableCtrl = ${function:Enable-WindowsUpdateControlledMode}.ToString()
+            $fnRestoreWu = ${function:Restore-WindowsUpdateState}.ToString()
+            $fnSearchWu = ${function:Search-WindowsUpdateDrivers}.ToString()
+
+            $codeStr = @"
+param(`$OrigState)
+function Resolve-WuDriverCategory { $fnResCat }
+function Enable-WindowsUpdateControlledMode { $fnEnableCtrl }
+function Restore-WindowsUpdateState { $fnRestoreWu }
+function Search-WindowsUpdateDrivers { $fnSearchWu }
+try {
+    Enable-WindowsUpdateControlledMode -OrigState `$OrigState
+    `$res = Search-WindowsUpdateDrivers
+    return [PSCustomObject]@{ Success = `$true; Data = `$res; Error = "" }
+}
+catch {
+    return [PSCustomObject]@{ Success = `$false; Data = `$null; Error = `$_.Exception.Message }
+}
+finally {
+    Restore-WindowsUpdateState -OrigState `$OrigState
+}
+"@
+            [void]$ps.AddScript($codeStr).AddArgument($origWu)
+            $script:BgSearchRSOn = $rs
+            $script:BgSearchPSOn = $ps
+            $script:BgSearchAsyncOn = $ps.BeginInvoke()
+            $timerSearchOn.Start()
+        })
+
+    $timerSearchOn.Add_Tick({
+            if ($script:BgSearchAsyncOn -and (-not $script:BgSearchAsyncOn.IsCompleted)) {
+                $progFillOn.Width = if ($progFillOn.Width -lt ($progBgOn.Width - 32)) { $progFillOn.Width + 12 } else { 60 }
+                return
+            }
+            if ($script:BgSearchAsyncOn -and $script:BgSearchAsyncOn.IsCompleted) {
+                $timerSearchOn.Stop()
+                $resObj = $null
+                try { $resObj = $script:BgSearchPSOn.EndInvoke($script:BgSearchAsyncOn) | Select-Object -First 1 } catch {}
+                try { if ($script:BgSearchPSOn) { $script:BgSearchPSOn.Dispose() } } catch {}
+                try { if ($script:BgSearchRSOn) { $script:BgSearchRSOn.Close(); $script:BgSearchRSOn.Dispose() } } catch {}
+                $script:BgSearchAsyncOn = $null
+
+                $lblLoadingOn.Visible = $false
+                $progFillOn.Width = 872
+                $restoredMsg = if ($script:ActiveWuOrigState -and $script:ActiveWuOrigState.PauseDateStr) { "Pausa de 20 anos (at$([char]0x00E9) $($script:ActiveWuOrigState.PauseDateStr)) restaurada com sucesso." } else { "Configura$([char]0x00E7)$([char]0x00F5)es originais do Windows Update restauradas." }
+                $script:ActiveWuOrigState = $null
+
+                if ($resObj -and $resObj.Success -and $resObj.Data) {
+                    $script:OnlineDrivers = @($resObj.Data.Drivers)
+                    $script:CheckedMapOn = @{}
+                    $fwSkipped = 0
+                    foreach ($d in $script:OnlineDrivers) {
+                        if ($d.Category -eq "Firmware / BIOS") {
+                            $script:CheckedMapOn[$d.UpdateId] = $false
+                            $fwSkipped++
+                        }
+                        else {
+                            $script:CheckedMapOn[$d.UpdateId] = $true
+                        }
+                    }
+                    & $setOnlineBusyUi -Busy $false
+                    & $refreshListOn
+
+                    $dedupNote = if ($resObj.Data.FilteredOut -gt 0) { " ($($resObj.Data.FilteredOut) vers$([char]0x00E3)o($([char]0x00F5)es) antiga(s) duplicada(s) ocultada(s))" } else { "" }
+                    $fwNote = if ($fwSkipped -gt 0) { " | $fwSkipped pacote(s) de Firmware/BIOS desmarcado(s) por seguran$([char]0x00E7)a." } else { "" }
+                    if ($script:OnlineDrivers.Count -eq 0) {
+                        $lblEmptyOn.Visible = $true
+                        $lblEmptyOn.BringToFront()
+                        $txtOutOn.Text = "[3/3] Consulta conclu$([char]0x00ED)da: nenhum driver pendente encontrado para este hardware.`r`n$restoredMsg"
+                    }
+                    else {
+                        $lblEmptyOn.Visible = $false
+                        $txtOutOn.Text = "[3/3] $($script:OnlineDrivers.Count) driver(s) oficial(is) encontrado(s)$dedupNote$fwNote`r`n$restoredMsg"
+                    }
+                }
+                else {
+                    & $setOnlineBusyUi -Busy $false
+                    $errTxt = if ($resObj -and $resObj.Error) { $resObj.Error } else { "Falha desconhecida ao consultar o Windows Update." }
+                    $txtOutOn.Text = "[ERRO] $errTxt`r`n$restoredMsg"
+                }
+            }
+        })
+
+    $timerInstOn = New-Object System.Windows.Forms.Timer; $timerInstOn.Interval = 250
+    $script:BgInstPSOn = $null; $script:BgInstAsyncOn = $null; $script:BgInstRSOn = $null; $script:InstSyncOn = $null
+
+    $startInstallOnline = {
+        param([string]$Mode)
+        if (-not (& $checkInternetUiOn)) { return }
+        $selectedList = if ($Mode -eq "ALL") {
+            @($script:OnlineDrivers)
+        }
+        else {
+            @(@($script:OnlineDrivers) | Where-Object { $script:CheckedMapOn[$_.UpdateId] -eq $true })
+        }
+
+        if ($selectedList.Count -eq 0) {
+            [System.Windows.Forms.MessageBox]::Show("Marque pelo menos um driver para instalar.", "Aviso", "OK", "Information") | Out-Null
+            return
+        }
+
+        $c = [System.Windows.Forms.MessageBox]::Show("Confirma o download e instala$([char]0x00E7)$([char]0x00E3)o controlada de $($selectedList.Count) driver(s) oficial(is)?`r`n`r`nO Windows Update permanecer$([char]0x00E1) bloqueado contra atualiza$([char]0x00E7)$([char]0x00F5)es autom$([char]0x00E1)ticas durante todo o processo.", "Confirmar Instala$([char]0x00E7)$([char]0x00E3)o", "YesNo", "Question")
+        if ($c -ne "Yes") { return }
+
+        # Ordena fila: Chipset/Outros primeiro -> Rede/Audio/BT -> Video/GPU -> Firmware/BIOS
+        $orderedList = @($selectedList | Sort-Object {
+                switch ($_.Category) {
+                    "Outros"          { 1 }
+                    "Rede"            { 2 }
+                    "Bluetooth"       { 2 }
+                    "Firmware / BIOS" { 4 }
+                    default           { if ($_.Category -like "V*deo") { 3 } else { 2 } }
+                }
+            }, Title)
+
+        & $setOnlineBusyUi -Busy $true
+        $progFillOn.Width = 10
+
+        $syncHash = [hashtable]::Synchronized(@{
+                CurrentIdx   = 0
+                TotalCount   = $orderedList.Count
+                ActiveLine   = ""
+                LogLines     = (New-Object System.Collections.ArrayList)
+                CompletedIds = (New-Object System.Collections.ArrayList)
+                FailedIds    = (New-Object System.Collections.ArrayList)
+                OkCount      = 0
+                SkipCount    = 0
+                FailCount    = 0
+                RebootReq    = $false
+            })
+        $script:InstSyncOn = $syncHash
+
+        if ($chkRestorePtOn.Checked) {
+            [void]$syncHash.LogLines.Add("[1/4] Criando ponto de restaura$([char]0x00E7)$([char]0x00E3)o do sistema...")
+            $txtOutOn.Text = ($syncHash.LogLines -join "`r`n")
+            [System.Windows.Forms.Application]::DoEvents()
+            $rpResOn = New-SystemRestorePointSafe -Description "CLI-Master-Win-Drivers-Online"
+            $syncHash.LogLines[$syncHash.LogLines.Count - 1] = "[1/4] $($rpResOn.Message)"
+        }
+        else {
+            [void]$syncHash.LogLines.Add("[1/4] Ponto de restaura$([char]0x00E7)$([char]0x00E3)o: ignorado pelo usu$([char]0x00E1)rio.")
+        }
+
+        $progFillOn.Width = 20
+
+        $origWu = Get-WindowsUpdateOriginalState
+        $script:ActiveWuOrigState = $origWu
+        $pauseInfo = if ($origWu.PauseDateStr) { "Pausa at$([char]0x00E9) $($origWu.PauseDateStr) preservada" } else { "Estado original salvo" }
+        [void]$syncHash.LogLines.Add("[2/4] Blindando Windows Update ($pauseInfo)...")
+        [void]$syncHash.LogLines.Add("[3/4] Instalando $($orderedList.Count) driver(s) selecionado(s):")
+        $txtOutOn.Text = ($syncHash.LogLines -join "`r`n")
+
+        $rs = [runspacefactory]::CreateRunspace()
+        $rs.Open()
+        $rs.SessionStateProxy.SetVariable("SyncData", $syncHash)
+        $ps = [powershell]::Create()
+        $ps.Runspace = $rs
+
+        $fnEnableCtrl = ${function:Enable-WindowsUpdateControlledMode}.ToString()
+        $fnRestoreWu = ${function:Restore-WindowsUpdateState}.ToString()
+
+        $instScript = @"
+param(`$OrigState, `$DriversToInstall)
+function Enable-WindowsUpdateControlledMode { $fnEnableCtrl }
+function Restore-WindowsUpdateState { $fnRestoreWu }
+
+`$addLog = {
+    param([string]`$Line)
+    [void]`$SyncData.LogLines.Add(`$Line)
+}
+
+try {
+    Enable-WindowsUpdateControlledMode -OrigState `$OrigState
+    `$SyncData.ActiveLine = "      -> Consultando fila de pacotes no Windows Update..."
+
+    `$session = New-Object -ComObject Microsoft.Update.Session
+    `$searcher = `$session.CreateUpdateSearcher()
+    `$searchResult = `$searcher.Search("IsInstalled=0 and Type='Driver'")
+    `$allUpdates = `$searchResult.Updates
+
+    `$updateMap = @{}
+    for (`$i = 0; `$i -lt `$allUpdates.Count; `$i++) {
+        `$u = `$allUpdates.Item(`$i)
+        `$updateMap["`$(`$u.Identity.UpdateID)"] = `$u
+    }
+
+    `$idx = 0
+    foreach (`$drv in `$DriversToInstall) {
+        `$idx++
+        `$SyncData.CurrentIdx = `$idx
+        `$uObj = `$updateMap["`$(`$drv.UpdateId)"]
+        if (-not `$uObj) {
+            `$SyncData.ActiveLine = ""
+            & `$addLog "  [`$idx/`$(`$DriversToInstall.Count)] `$(`$drv.Title) -> J$([char]0x00E1) instalado ou indispon$([char]0x00ED)vel na fila."
+            [void]`$SyncData.CompletedIds.Add(`$drv.UpdateId)
+            `$SyncData.SkipCount++
+            continue
+        }
+
+        if (-not `$uObj.EulaAccepted) { `$uObj.AcceptEula() }
+        `$singleColl = New-Object -ComObject Microsoft.Update.UpdateColl
+        [void]`$singleColl.Add(`$uObj)
+
+        `$dlOk = `$false
+        `$lastDlCode = 0
+        `$lastDlHr = 0
+        for (`$tryDl = 1; `$tryDl -le 2; `$tryDl++) {
+            `$retryTag = if (`$tryDl -gt 1) { " (Tentativa 2/2)" } else { "" }
+            `$SyncData.ActiveLine = "  [`$idx/`$(`$DriversToInstall.Count)] Baixando`$retryTag : `$(`$drv.Title) (`$(`$drv.SizeMB) MB)..."
+            try {
+                `$downloader = `$session.CreateUpdateDownloader()
+                `$downloader.Updates = `$singleColl
+                `$dlRes = `$downloader.Download()
+                `$lastDlCode = `$dlRes.ResultCode
+                try { `$lastDlHr = `$dlRes.GetUpdateResult(0).HResult } catch {}
+                if (`$dlRes.ResultCode -eq 2) { `$dlOk = `$true; break }
+            }
+            catch {
+                `$lastDlCode = 4
+            }
+            if (`$tryDl -lt 2) {
+                `$SyncData.ActiveLine = "  [`$idx/`$(`$DriversToInstall.Count)] Falha no download (C$([char]0x00F3)d: `$lastDlCode). Aguardando para tentar novamente..."
+                Start-Sleep -Seconds 2
+            }
+        }
+
+        if (-not `$dlOk) {
+            `$SyncData.ActiveLine = ""
+            `$hrHex = if (`$lastDlHr -ne 0) { " | 0x" + (`$lastDlHr.ToString("X8")) } else { "" }
+            & `$addLog "  [`$idx/`$(`$DriversToInstall.Count)] `$(`$drv.Title) (`$(`$drv.SizeMB) MB) -> FALHA no download (C$([char]0x00F3)d: `$lastDlCode`$hrHex)."
+            [void]`$SyncData.FailedIds.Add(`$drv.UpdateId)
+            `$SyncData.FailCount++
+            continue
+        }
+
+        `$instOk = `$false
+        `$instSkipped = `$false
+        `$lastInstCode = 0
+        `$lastInstHr = 0
+        for (`$tryIn = 1; `$tryIn -le 2; `$tryIn++) {
+            `$retryTag = if (`$tryIn -gt 1) { " (Tentativa 2/2)" } else { "" }
+            `$SyncData.ActiveLine = "  [`$idx/`$(`$DriversToInstall.Count)] Instalando`$retryTag : `$(`$drv.Title)..."
+            try {
+                `$installer = `$session.CreateUpdateInstaller()
+                `$installer.Updates = `$singleColl
+                `$instRes = `$installer.Install()
+                if (`$instRes.RebootRequired) { `$SyncData.RebootReq = `$true }
+                `$uRes = `$instRes.GetUpdateResult(0)
+                `$lastInstCode = `$uRes.ResultCode
+                `$lastInstHr = `$uRes.HResult
+                if (`$uRes.ResultCode -eq 2) { `$instOk = `$true; break }
+                if (`$uRes.ResultCode -eq 4 -and `$uRes.HResult -eq -2145071606) { `$instSkipped = `$true; break }
+            }
+            catch {
+                `$lastInstCode = 4
+            }
+            if (`$tryIn -lt 2) {
+                `$SyncData.ActiveLine = "  [`$idx/`$(`$DriversToInstall.Count)] Falha na instala$([char]0x00E7)$([char]0x00E3)o (C$([char]0x00F3)d: `$lastInstCode). Tentando novamente..."
+                Start-Sleep -Seconds 2
+            }
+        }
+
+        `$SyncData.ActiveLine = ""
+        if (`$instOk) {
+            & `$addLog "  [`$idx/`$(`$DriversToInstall.Count)] `$(`$drv.Title) -> Conclu$([char]0x00ED)do [OK]"
+            [void]`$SyncData.CompletedIds.Add(`$drv.UpdateId)
+            `$SyncData.OkCount++
+        }
+        elseif (`$instSkipped) {
+            & `$addLog "  [`$idx/`$(`$DriversToInstall.Count)] `$(`$drv.Title) -> Substitu$([char]0x00ED)do por vers$([char]0x00E3)o mais recente [OK]"
+            [void]`$SyncData.CompletedIds.Add(`$drv.UpdateId)
+            `$SyncData.SkipCount++
+        }
+        else {
+            `$hrHex = if (`$lastInstHr -ne 0) { " | 0x" + (`$lastInstHr.ToString("X8")) } else { "" }
+            & `$addLog "  [`$idx/`$(`$DriversToInstall.Count)] `$(`$drv.Title) -> FALHA na instala$([char]0x00E7)$([char]0x00E3)o (C$([char]0x00F3)d: `$lastInstCode`$hrHex)."
+            [void]`$SyncData.FailedIds.Add(`$drv.UpdateId)
+            `$SyncData.FailCount++
+        }
+    }
+    return [PSCustomObject]@{ Success = `$true; Error = "" }
+}
+catch {
+    `$SyncData.ActiveLine = ""
+    & `$addLog "[ERRO] `$(`$_.Exception.Message)"
+    return [PSCustomObject]@{ Success = `$false; Error = `$_.Exception.Message }
+}
+finally {
+    `$SyncData.ActiveLine = "[4/4] Restaurando configura$([char]0x00E7)$([char]0x00F5)es originais do Windows Update..."
+    Restore-WindowsUpdateState -OrigState `$OrigState
+    `$SyncData.ActiveLine = ""
+}
+"@
+        [void]$ps.AddScript($instScript).AddArgument($origWu).AddArgument($orderedList)
+        $script:BgInstRSOn = $rs
+        $script:BgInstPSOn = $ps
+        $script:BgInstAsyncOn = $ps.BeginInvoke()
+        $timerInstOn.Start()
+    }
+
+    $btnInstallAllOn.Add_Click({ & $startInstallOnline -Mode "ALL" })
+    $btnInstallSelOn.Add_Click({ & $startInstallOnline -Mode "SEL" })
+
+    $showInstallSummaryModalOn = {
+        param(
+            [int]$OkCnt,
+            [int]$SkipCnt,
+            [int]$FailCnt,
+            [bool]$NeedReboot
+        )
+
+        $dlgSum = New-Object System.Windows.Forms.Form
+        $dlgSum.Text = "$($script:ToolName) - Resumo da Instala$([char]0x00E7)$([char]0x00E3)o"
+        $dlgSum.Size = New-Object System.Drawing.Size(520, 315)
+        $dlgSum.StartPosition = "Manual"
+        $dlgSum.Location = New-Object System.Drawing.Point(($form.Location.X + [int](($form.Width - 520) / 2)), ($form.Location.Y + [int](($form.Height - 315) / 2)))
+        $dlgSum.FormBorderStyle = "FixedDialog"
+        $dlgSum.MaximizeBox = $false; $dlgSum.MinimizeBox = $false
+        $dlgSum.BackColor = $bgMain; $dlgSum.ForeColor = $fgText; $dlgSum.Font = $fontNorm
+
+        $dlgSum.Add_HandleCreated({
+                if ($isDark) {
+                    try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($dlgSum.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
+                }
+            })
+        $dlgSum.Add_Paint({
+                param($s, $e)
+                $pen = New-Object System.Drawing.Pen($borderCol, 1)
+                $e.Graphics.DrawRectangle($pen, 0, 0, ($s.ClientSize.Width - 1), ($s.ClientSize.Height - 1))
+                $pen.Dispose()
+            })
+
+        $pnlBox = New-Object System.Windows.Forms.Panel
+        $pnlBox.Location = New-Object System.Drawing.Point(16, 14)
+        $pnlBox.Size = New-Object System.Drawing.Size(472, 205)
+        $pnlBox.BackColor = $bgCard
+        $dlgSum.Controls.Add($pnlBox)
+
+        $lblHead = New-Object System.Windows.Forms.Label
+        $lblHead.Font = $fontTitle
+        $lblHead.Location = New-Object System.Drawing.Point(14, 12)
+        $lblHead.Size = New-Object System.Drawing.Size(444, 28)
+        if ($FailCnt -eq 0) {
+            $lblHead.Text = "Instala$([char]0x00E7)$([char]0x00E3)o Conclu$([char]0x00ED)da com Sucesso!"
+            $lblHead.ForeColor = $accentOk
+        }
+        else {
+            $lblHead.Text = "Instala$([char]0x00E7)$([char]0x00E3)o Finalizada com Pend$([char]0x00EA)ncia(s)"
+            $lblHead.ForeColor = [System.Drawing.Color]::FromArgb(235, 175, 45)
+        }
+        $pnlBox.Controls.Add($lblHead)
+
+        $lblCounts = New-Object System.Windows.Forms.Label
+        $lblCounts.Font = $fontSec; $lblCounts.ForeColor = $fgText
+        $lblCounts.Location = New-Object System.Drawing.Point(14, 48)
+        $lblCounts.Size = New-Object System.Drawing.Size(444, 22)
+        $lblCounts.Text = "Instalados: $OkCnt   |   Substitu$([char]0x00ED)dos: $SkipCnt   |   Falhas: $FailCnt"
+        $pnlBox.Controls.Add($lblCounts)
+
+        $adviceLines = @()
+        if ($FailCnt -gt 0 -and $NeedReboot) {
+            $adviceLines += "Os drivers conclu$([char]0x00ED)dos foram removidos da lista e o(s) $FailCnt pacote(s) que falhou(aram) permanece(m) marcado(s) na tela."
+            $adviceLines += ""
+            $adviceLines += "Recomenda$([char]0x00E7)$([char]0x00E3)o: Reinicie o computador para concluir os drivers j$([char]0x00E1) instalados e, ao voltar, clique em 'Instalar Selecionados' para concluir o que faltou."
+        }
+        elseif ($FailCnt -gt 0) {
+            $adviceLines += "Os drivers conclu$([char]0x00ED)dos foram removidos da lista e o(s) $FailCnt pacote(s) pendente(s) permanece(m) marcado(s) na tela."
+            $adviceLines += ""
+            $adviceLines += "Recomenda$([char]0x00E7)$([char]0x00E3)o: Tente instalar novamente o pacote marcado ou reinicie o sistema antes de repetir."
+        }
+        elseif ($NeedReboot) {
+            $adviceLines += "Todos os drivers selecionados foram aplicados e removidos da fila."
+            $adviceLines += ""
+            $adviceLines += "Recomenda$([char]0x00E7)$([char]0x00E3)o: Reinicie o computador para finalizar a ativa$([char]0x00E7)$([char]0x00E3)o dos drivers."
+        }
+        else {
+            $adviceLines += "Todos os drivers selecionados foram instalados com sucesso e removidos da lista."
+        }
+
+        $lblAdv = New-Object System.Windows.Forms.Label
+        $lblAdv.Font = $fontNorm; $lblAdv.ForeColor = $fgMuted
+        $lblAdv.Location = New-Object System.Drawing.Point(14, 78)
+        $lblAdv.Size = New-Object System.Drawing.Size(444, 115)
+        $lblAdv.Text = ($adviceLines -join "`r`n")
+        $pnlBox.Controls.Add($lblAdv)
+
+        $btnOkSum = New-Object System.Windows.Forms.Button
+        $btnOkSum.Text = "Entendi"; $btnOkSum.BackColor = $accent; $btnOkSum.ForeColor = [System.Drawing.Color]::White
+        $btnOkSum.Font = $fontSec; $btnOkSum.FlatStyle = "Flat"; $btnOkSum.FlatAppearance.BorderSize = 0
+        $btnOkSum.Location = New-Object System.Drawing.Point(368, 230); $btnOkSum.Size = New-Object System.Drawing.Size(120, 34)
+        $btnOkSum.Add_Click({ $dlgSum.Close() })
+        $dlgSum.Controls.Add($btnOkSum)
+
+        [void]$dlgSum.ShowDialog($form)
+        $dlgSum.Dispose()
+    }
+
+    $timerInstOn.Add_Tick({
+            if ($script:InstSyncOn) {
+                $tot = [math]::Max(1, [int]$script:InstSyncOn.TotalCount)
+                $cur = [int]$script:InstSyncOn.CurrentIdx
+                if ($cur -gt 0) {
+                    $progFillOn.Width = [math]::Min(872, [int](872 * ($cur / $tot)))
+                }
+                $linesCopy = @($script:InstSyncOn.LogLines)
+                if (-not [string]::IsNullOrWhiteSpace($script:InstSyncOn.ActiveLine)) {
+                    $linesCopy += $script:InstSyncOn.ActiveLine
+                }
+                $newTxt = $linesCopy -join "`r`n"
+                if ($txtOutOn.Text -ne $newTxt) {
+                    $txtOutOn.Text = $newTxt
+                }
+            }
+
+            if ($script:BgInstAsyncOn -and $script:BgInstAsyncOn.IsCompleted) {
+                $timerInstOn.Stop()
+                $resObj = $null
+                try { $resObj = $script:BgInstPSOn.EndInvoke($script:BgInstAsyncOn) | Select-Object -First 1 } catch {}
+                try { if ($script:BgInstPSOn) { $script:BgInstPSOn.Dispose() } } catch {}
+                try { if ($script:BgInstRSOn) { $script:BgInstRSOn.Close(); $script:BgInstRSOn.Dispose() } } catch {}
+                $script:BgInstAsyncOn = $null
+
+                $progFillOn.Width = 872
+                $restoredMsg = if ($script:ActiveWuOrigState -and $script:ActiveWuOrigState.PauseDateStr) { "Pausa de 20 anos (at$([char]0x00E9) $($script:ActiveWuOrigState.PauseDateStr)) restaurada com sucesso!" } else { "Configura$([char]0x00E7)$([char]0x00F5)es originais do Windows Update restauradas!" }
+
+                $okCnt = if ($script:InstSyncOn) { [int]$script:InstSyncOn.OkCount } else { 0 }
+                $skipCnt = if ($script:InstSyncOn) { [int]$script:InstSyncOn.SkipCount } else { 0 }
+                $failCnt = if ($script:InstSyncOn) { [int]$script:InstSyncOn.FailCount } else { 0 }
+                $needReb = if ($script:InstSyncOn) { [bool]$script:InstSyncOn.RebootReq } else { $false }
+                $doneSet = @{}
+                $failSet = @{}
+                if ($script:InstSyncOn) {
+                    foreach ($cid in @($script:InstSyncOn.CompletedIds)) { $doneSet["$cid"] = $true }
+                    foreach ($fid in @($script:InstSyncOn.FailedIds)) { $failSet["$fid"] = $true }
+                }
+
+                if ($doneSet.Count -gt 0 -or $failSet.Count -gt 0) {
+                    $remaining = @()
+                    $newMap = @{}
+                    foreach ($d in @($script:OnlineDrivers)) {
+                        if (-not $doneSet.ContainsKey("$($d.UpdateId)")) {
+                            $remaining += $d
+                            if ($failSet.ContainsKey("$($d.UpdateId)")) {
+                                $newMap[$d.UpdateId] = $true
+                            }
+                            else {
+                                $newMap[$d.UpdateId] = [bool]$script:CheckedMapOn[$d.UpdateId]
+                            }
+                        }
+                    }
+                    $script:OnlineDrivers = @($remaining)
+                    $script:CheckedMapOn = $newMap
+                }
+
+                $summaryLine = "CONCLU$([char]0x00CD)DO! Instalados: $okCnt | Substitu$([char]0x00ED)dos: $skipCnt | Falhas: $failCnt"
+                if ($needReb) { $summaryLine += " | [REINICIALIZA$([char]0x00C7)$([char]0x00C3)O RECOMENDADA]" }
+
+                if ($script:InstSyncOn) {
+                    [void]$script:InstSyncOn.LogLines.Add("[4/4] $restoredMsg")
+                    [void]$script:InstSyncOn.LogLines.Add("============================================================")
+                    [void]$script:InstSyncOn.LogLines.Add($summaryLine)
+                }
+
+                $finalLog = if ($script:InstSyncOn) { (@($script:InstSyncOn.LogLines) -join "`r`n") } else { "" }
+
+                $repHeader = @(
+                    "======================================================================"
+                    "  $($script:ToolName) v$($script:ToolVersion) - LOG DE INSTALACAO DE DRIVERS ONLINE"
+                    "======================================================================"
+                    "Data/Hora  : $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')"
+                    "Computador : $($sysMeta.Hostname) ($($sysMeta.Manufacturer) $($sysMeta.Model))"
+                    "Sistema    : $($sysMeta.OSCaption) (Build $($sysMeta.OSBuild) | $($sysMeta.Architecture))"
+                    "Resumo     : $summaryLine"
+                    "Auditoria  : $restoredMsg"
+                    ""
+                    "--- ETAPAS E DETALHAMENTO POR PACOTE ---"
+                    $finalLog
+                ) -join "`r`n"
+                $script:LastInstallReportOn = $repHeader
+
+                $script:ActiveWuOrigState = $null
+                & $setOnlineBusyUi -Busy $false
+                & $refreshListOn
+
+                if ($script:OnlineDrivers.Count -eq 0) {
+                    $lblEmptyOn.Text = "Todos os drivers pendentes foram instalados com sucesso!"
+                    $lblEmptyOn.Visible = $true
+                    $lblEmptyOn.BringToFront()
+                }
+
+                $txtOutOn.Text = $finalLog
+                & $showInstallSummaryModalOn -OkCnt $okCnt -SkipCnt $skipCnt -FailCnt $failCnt -NeedReboot $needReb
+            }
+        })
+
+    $btnExportListOn.Add_Click({
+            if (@($script:OnlineDrivers).Count -eq 0) { return }
+            $sfd = New-Object System.Windows.Forms.SaveFileDialog
+            $sfd.Filter = "Texto (*.txt)|*.txt"
+            $sfd.FileName = "Lista-Drivers-Online-$($env:COMPUTERNAME).txt"
+            if ($sfd.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+                $lines = New-Object System.Collections.Generic.List[string]
+                [void]$lines.Add("======================================================================")
+                [void]$lines.Add("  $($script:ToolName) v$($script:ToolVersion) - LISTA DE DRIVERS DISPON$([char]0x00CD)VEIS (WINDOWS UPDATE)")
+                [void]$lines.Add("======================================================================")
+                [void]$lines.Add("Data/Hora  : $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')")
+                [void]$lines.Add("Computador : $($sysMeta.Hostname) ($($sysMeta.Manufacturer) $($sysMeta.Model))")
+                [void]$lines.Add("Sistema    : $($sysMeta.OSCaption) (Build $($sysMeta.OSBuild) | $($sysMeta.Architecture))")
+                [void]$lines.Add("Total      : $(@($script:OnlineDrivers).Count) driver(s) encontrado(s)")
+                [void]$lines.Add("")
+
+                $idxExp = 0
+                foreach ($d in @($script:OnlineDrivers)) {
+                    $idxExp++
+                    $stMark = if ($script:CheckedMapOn[$d.UpdateId]) { "[MARCADO]" } else { "[DESMARCADO]" }
+                    [void]$lines.Add("[$idxExp] $stMark [$($d.Category)] $($d.Title)")
+                    [void]$lines.Add("    Fabricante : $($d.Manufacturer) | Classe: $($d.DriverClass)")
+                    [void]$lines.Add("    Data/Tam.  : $($d.VerDateStr) | $($d.SizeMB) MB")
+                    if (-not [string]::IsNullOrWhiteSpace($d.HardwareId)) {
+                        [void]$lines.Add("    HardwareID : $($d.HardwareId)")
+                    }
+                    [void]$lines.Add("")
+                }
+
+                $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+                [System.IO.File]::WriteAllLines($sfd.FileName, $lines, $utf8Bom)
+                [System.Windows.Forms.MessageBox]::Show("Lista de drivers exportada com sucesso!`r`n`r`n$($sfd.FileName)", "Exportar Lista", "OK", "Information") | Out-Null
+            }
+        })
+
+    $btnExportLogOn.Add_Click({
+            if ([string]::IsNullOrWhiteSpace($script:LastInstallReportOn)) { return }
+            $sfd = New-Object System.Windows.Forms.SaveFileDialog
+            $sfd.Filter = "Texto (*.txt)|*.txt"
+            $sfd.FileName = "Log-Instalacao-Drivers-$($env:COMPUTERNAME).txt"
+            if ($sfd.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+                $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+                [System.IO.File]::WriteAllText($sfd.FileName, $script:LastInstallReportOn, $utf8Bom)
+                [System.Windows.Forms.MessageBox]::Show("Log de instala$([char]0x00E7)$([char]0x00E3)o exportado com sucesso!`r`n`r`n$($sfd.FileName)", "Exportar Log", "OK", "Information") | Out-Null
             }
         })
 
@@ -5142,21 +6334,43 @@ function Show-DriverBackupGUI {
         })
 
     # ==========================================================================
-    # TROCA DE ABAS E CARREGAMENTO INICIAL DOS DRIVERS
+    # TROCA DE ABAS, SUB-ABAS DE DRIVERS E CARREGAMENTO INICIAL
     # ==========================================================================
+    if (-not $script:CurrentDriversSubTab) { $script:CurrentDriversSubTab = 1 }
+    $switchDriversSubTab = {
+        param([int]$SubIdx)
+        $script:CurrentDriversSubTab = $SubIdx
+        $tabPanel1.Visible = ($SubIdx -eq 1)
+        $tabPanel2.Visible = ($SubIdx -eq 2)
+        $tabPanelOnline.Visible = ($SubIdx -eq 3)
+
+        $btnDrvSub1.BackColor = if ($SubIdx -eq 1) { $accent } else { $bgCard }
+        $btnDrvSub1.ForeColor = if ($SubIdx -eq 1) { [System.Drawing.Color]::White } else { $fgText }
+        $btnDrvSub2.BackColor = if ($SubIdx -eq 2) { $accent } else { $bgCard }
+        $btnDrvSub2.ForeColor = if ($SubIdx -eq 2) { [System.Drawing.Color]::White } else { $fgText }
+        $btnDrvSub3.BackColor = if ($SubIdx -eq 3) { $accent } else { $bgCard }
+        $btnDrvSub3.ForeColor = if ($SubIdx -eq 3) { [System.Drawing.Color]::White } else { $fgText }
+
+        if ($SubIdx -eq 3 -and $script:OnOnlineSubTabShown) {
+            & $script:OnOnlineSubTabShown
+        }
+    }
+
+    $btnDrvSub1.Add_Click({ & $switchDriversSubTab -SubIdx 1 })
+    $btnDrvSub2.Add_Click({ & $switchDriversSubTab -SubIdx 2 })
+    $btnDrvSub3.Add_Click({ & $switchDriversSubTab -SubIdx 3 })
+
     $switchTab = {
         param([int]$TabIndex)
+        if ($TabIndex -eq 2) { $TabIndex = 1 }
         $script:CurrentTabIndex = $TabIndex
-        $tabPanel1.Visible = ($TabIndex -eq 1)
-        $tabPanel2.Visible = ($TabIndex -eq 2)
+        $tabPanelDrivers.Visible = ($TabIndex -eq 1)
         $tabPanel3.Visible = ($TabIndex -eq 3)
         $tabPanel4.Visible = ($TabIndex -eq 4)
         $tabPanel5.Visible = ($TabIndex -eq 5)
         $tabPanel6.Visible = ($TabIndex -eq 6)
         $btnTab1.BackColor = if ($TabIndex -eq 1) { $accent } else { $bgCard }
         $btnTab1.ForeColor = if ($TabIndex -eq 1) { [System.Drawing.Color]::White } else { $fgText }
-        $btnTab2.BackColor = if ($TabIndex -eq 2) { $accent } else { $bgCard }
-        $btnTab2.ForeColor = if ($TabIndex -eq 2) { [System.Drawing.Color]::White } else { $fgText }
         $btnTab3.BackColor = if ($TabIndex -eq 3) { $accent } else { $bgCard }
         $btnTab3.ForeColor = if ($TabIndex -eq 3) { [System.Drawing.Color]::White } else { $fgText }
         $btnTab4.BackColor = if ($TabIndex -eq 4) { $accent } else { $bgCard }
@@ -5165,6 +6379,10 @@ function Show-DriverBackupGUI {
         $btnTab5.ForeColor = if ($TabIndex -eq 5) { [System.Drawing.Color]::White } else { $fgText }
         $btnTab6.BackColor = if ($TabIndex -eq 6) { $accent } else { $bgCard }
         $btnTab6.ForeColor = if ($TabIndex -eq 6) { [System.Drawing.Color]::White } else { $fgText }
+
+        if ($TabIndex -eq 1) {
+            & $switchDriversSubTab -SubIdx $script:CurrentDriversSubTab
+        }
 
         if ($TabIndex -eq 3 -and -not $script:ProfilesInitialized3) {
             & $refreshProfiles3
@@ -5180,7 +6398,6 @@ function Show-DriverBackupGUI {
     }
 
     $btnTab1.Add_Click({ & $switchTab -TabIndex 1 })
-    $btnTab2.Add_Click({ & $switchTab -TabIndex 2 })
     $btnTab3.Add_Click({ & $switchTab -TabIndex 3 })
     $btnTab4.Add_Click({ & $switchTab -TabIndex 4 })
     $btnTab5.Add_Click({ & $switchTab -TabIndex 5 })
@@ -5214,28 +6431,40 @@ function Show-DriverBackupGUI {
                 $lblLoading1.Visible = $false
                 $progFill1.Width = 0
                 $btnStart1.Enabled = $true
+                $btnReloadDrivers1.Visible = $true
+                $btnReloadDrivers1.Enabled = $true
                 & $refreshList1
                 $txtOut1.Text = "$($script:AllDrivers1.Count) driver(s) encontrado(s) e marcados. Clique em Iniciar Backup ou ajuste sua sele$([char]0x00E7)$([char]0x00E3)o."
             }
         })
 
-    $btnLoadDrivers1.Add_Click({
-            $btnLoadDrivers1.Visible = $false
-            $lblLoading1.Visible = $true
-            $progFill1.Width = 40
-            $txtOut1.Text = "Carregando drivers do sistema... Aguarde..."
+    $startLoadDrivers1 = {
+        $btnLoadDrivers1.Visible = $false
+        $btnReloadDrivers1.Enabled = $false
+        $btnStart1.Enabled = $false
+        $chkList1.Items.Clear()
+        $script:AllDrivers1 = @()
+        $script:CheckedMap1 = @{}
+        $lblCount1.Text = "Selecionados: 0"
+        $lblLoading1.Visible = $true
+        $lblLoading1.BringToFront()
+        $progFill1.Width = 40
+        $txtOut1.Text = "Carregando drivers do sistema... Aguarde..."
 
-            $rs = [runspacefactory]::CreateRunspace()
-            $rs.Open()
-            $ps = [powershell]::Create()
-            $ps.Runspace = $rs
-            $fnResolve = ${function:Resolve-DriverCategory}.ToString()
-            $fnGetDrv = ${function:Get-ThirdPartyDrivers}.ToString()
-            [void]$ps.AddScript("function Resolve-DriverCategory { $fnResolve }`nfunction Get-ThirdPartyDrivers { $fnGetDrv }`nGet-ThirdPartyDrivers")
-            $script:BgPS = $ps
-            $script:BgAsync = $ps.BeginInvoke()
-            $loadTimer.Start()
-        })
+        $rs = [runspacefactory]::CreateRunspace()
+        $rs.Open()
+        $ps = [powershell]::Create()
+        $ps.Runspace = $rs
+        $fnResolve = ${function:Resolve-DriverCategory}.ToString()
+        $fnGetDrv = ${function:Get-ThirdPartyDrivers}.ToString()
+        [void]$ps.AddScript("function Resolve-DriverCategory { $fnResolve }`nfunction Get-ThirdPartyDrivers { $fnGetDrv }`nGet-ThirdPartyDrivers")
+        $script:BgPS = $ps
+        $script:BgAsync = $ps.BeginInvoke()
+        $loadTimer.Start()
+    }
+
+    $btnLoadDrivers1.Add_Click($startLoadDrivers1)
+    $btnReloadDrivers1.Add_Click($startLoadDrivers1)
 
     $form.Add_Shown({
             $form.TopMost = $true
@@ -5247,6 +6476,10 @@ function Show-DriverBackupGUI {
             $txtOut1.Text = "Clique em 'Carregar Lista de Drivers' ou acesse a aba Restaurar Drivers."
         })
     $form.Add_FormClosing({
+        if ($script:ActiveWuOrigState) {
+            try { Restore-WindowsUpdateState -OrigState $script:ActiveWuOrigState } catch {}
+            $script:ActiveWuOrigState = $null
+        }
         $closeBox = New-Object System.Windows.Forms.Form
         $closeBox.Text = "$($script:ToolName)"
         $closeBox.Size = New-Object System.Drawing.Size(410, 115)

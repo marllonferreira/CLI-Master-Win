@@ -1,6 +1,6 @@
 # Manual Completo de Funções — CLI Master Win
 
-Este documento detalha todas as funcionalidades disponíveis nas **6 abas** do [driver-backup.ps1](driver-backup.ps1) (`v2.0.2`), servindo como guia de referência técnica para uso em bancada e criação de novos perfis modulares.
+Este documento detalha todas as funcionalidades disponíveis nas **5 abas principais** do [driver-backup.ps1](driver-backup.ps1) (`v2.1.0`), servindo como guia de referência técnica para uso em bancada e criação de novos perfis modulares.
 
 ---
 
@@ -9,41 +9,49 @@ Este documento detalha todas as funcionalidades disponíveis nas **6 abas** do [
 - **Modos de Execução**:
   - **Local**: Detecta `$PSCommandPath` e consome recursos locais (`scripts\`, `apps\`, `libs\`, `tools\`).
   - **Remoto (`irm ... | iex`)**: Exibe janela de carregamento adaptada ao tema ativo, carrega DLLs em memória via NuGet (com limpeza automática de temporários) e busca perfis `.ps1`, listas de apps e utilitários portáteis diretamente do repositório GitHub.
-- **Encerramento Limpo**: Ao fechar a janela principal, exibe aviso visual e encerra automaticamente sensores ativos (`LibreHardwareMonitorLib`), workers de estresse e processos/pastas temporárias de ferramentas portáteis (`CPU-Z`, `GPU-Z` e `CrystalDiskInfo`).
+- **Encerramento Limpo**: Ao fechar a janela principal (ou cancelar operações), restaura automaticamente políticas do Windows Update, encerra sensores ativos (`LibreHardwareMonitorLib`), workers de estresse e processos/pastas temporárias de ferramentas portáteis (`CPU-Z`, `GPU-Z` e `CrystalDiskInfo`).
 
 ---
 
-## 1. Aba **Backup**
+## 1. Aba **Drivers** (3 Sub-Abas: Backup | Restaurar | Drivers Online)
+
+A gestão de drivers é unificada em uma única aba principal dividida em **3 sub-abas**:
+
+### Sub-Aba 1: **Backup**
 - **Carregamento Sob Demanda e Assíncrono**: Botão **Carregar Lista de Drivers** que consulta os drivers de terceiros instalados no Windows via `Get-WindowsDriver -Online` usando Runspace em segundo plano (sem travar a interface).
-- Classificação automática por categoria (`Vídeo`, `Rede`, `Áudio`, `Bluetooth`, `Outros`) com botões **Marcar Todos** e **Desmarcar Todos** respeitando o filtro ativo.
-- Perfis de nome de pasta (`Detectar automaticamente`, `Windows 11`, `Windows 10`, `Personalizado...`) e detecção automática de unidades locais e removíveis (priorizando unidades diferentes de `C:\`).
-- Alerta pré-formatação caso o destino esteja na unidade do sistema (`C:\`) e proteção contra sobrescrita de backups existentes (*Atualizar/Sobrescrever*, *Criar nova pasta numerada `_2`* ou *Cancelar*).
-- Exportação direta para pastas legíveis (`<Categoria>_<Fabricante>_<Driver>`) e geração de `info-backup.txt` com metadados da máquina e atalhos para **Abrir Pasta** e **Ver Informações**.
+- **Filtro e Seleção**: Classificação automática por categoria (`Vídeo`, `Rede`, `Áudio`, `Bluetooth`, `Outros`) com botões **Marcar Todos** e **Desmarcar Todos** respeitando o filtro ativo.
+- **Destino e Opções na Mesma Linha**: Perfis de nome de pasta (`Detectar automaticamente`, `Windows 11`, `Windows 10`, `Personalizado...`), detecção automática de unidades (priorizando unidades diferentes de `C:\`) e checkboxes integrados na mesma linha do botão **Iniciar Backup** (*Abrir pasta ao concluir* e *Alertar backup na unidade C:*).
+- **Exportação Legível**: Proteção contra sobrescrita (*Atualizar/Sobrescrever*, *Criar nova pasta numerada `_2`* ou *Cancelar*), exportação direta para pastas legíveis (`<Categoria>_<Fabricante>_<Driver>`) e geração de `info-backup.txt` com atalhos para **Abrir Pasta** e **Ver Informações**.
+
+### Sub-Aba 2: **Restaurar**
+- **Validação por `info-backup.txt`**: Aceita tanto a pasta raiz quanto a subpasta específica; caso haja múltiplos backups na raiz, orienta a selecionar a subpasta desejada.
+- **Restauração Silenciosa em Lote ou Individual**: Filtro por categoria, seleção individual com destaque visual dinâmico no botão **Restaurar Selecionados**, e execução assíncrona via `pnputil.exe` em Runspace com barra de progresso e log detalhado para **Restaurar Tudo** ou **Restaurar Selecionados**.
+
+### Sub-Aba 3: **Drivers Online** (Windows Update Controlado)
+- **Verificação Prévia de Conectividade**: Executa checagem HTTP rápida (`Test-InternetConnectionFast`, timeout de `3s`) ao abrir a sub-aba; caso esteja offline, exibe tela informativa orientando a instalar primeiro o driver de rede pela sub-aba **Restaurar** (com botão **Verificar Novamente**).
+- **Blindagem e Restauração Automática do Windows Update**:
+  - Salva o estado original do serviço `wuauserv`, das políticas `AU` (`NoAutoUpdate`, `AUOptions`), de bloqueios externos (`DisableWindowsUpdateAccess`) e das chaves de pausa oficial (incluindo a pausa de 20 anos até 2046).
+  - Aplica temporariamente `AUOptions = 2` (*Apenas Notificar*), impedindo que o Windows baixe ou instale atualizações cumulativas ou apps sozinho durante o processo.
+  - Restaura 100% das configurações originais ao concluir a busca, ao finalizar a instalação ou caso a janela principal seja fechada.
+- **Deduplicação Inteligente**: Consulta `Microsoft.Update.Session` (`IsInstalled=0 and Type='Driver'`) e agrupa por `HardwareID`/dispositivo, mantendo visível apenas a versão mais recente e ocultando pacotes antigos duplicados.
+- **Instalação Driver por Driver e Exportação**:
+  - Baixa e instala um pacote por vez em Runspace, atualizando a barra de progresso proporcionalmente e exibindo no console cada etapa (`Baixando X` -> `Instalando X` -> status), além de alertar sem reiniciar sozinho quando algum driver exigir reinicialização (`RebootRequired`).
+  - Botões **Exportar Lista** (salva `.txt` com todos os drivers encontrados, metadados e Hardware IDs) e **Exportar Log** (salva `.txt` com o relatório completo da instalação e auditoria final).
 
 ---
-
-## 2. Aba **Restaurar Drivers**
-- Validação automática da pasta de backup através do arquivo `info-backup.txt` (aceita tanto a pasta raiz quanto a subpasta específica; caso haja múltiplos backups na raiz, orienta a selecionar a subpasta desejada).
-- Filtro por categoria (`Todos`, `Vídeo`, `Rede`, `Áudio`, `Bluetooth`, `Outros`) e seleção individual.
-- Instalação silenciosa e assíncrona via `pnputil.exe` com barra de progresso e log detalhado para **Restaurar Tudo** ou **Restaurar Selecionados**.
-
----
-
-## 3. Aba **Otimização** (Perfis Modulares `.ps1` + Debloat Modular de Apps + MAS)
+## 2. Aba **Otimização** (Perfis Modulares `.ps1` + Debloat Modular de Apps + MAS)
 
 > [!NOTE]
-> Controles de **Atalhos Rápidos**, **Windows Update**, **Windows Defender**, **Hibernação/Fast Startup/Restauração**, **UAC**, **Manutenção/Reparo (SFC/DISM)**, **Planos de Energia** e **Licença/Chaves do Windows** ficam dedicados na **[5. Aba Sistema](#5-aba-sistema)**.
+> Controles de **Atalhos Rápidos**, **Windows Update**, **Windows Defender**, **Hibernação/Fast Startup/Restauração**, **UAC**, **Manutenção/Reparo (SFC/DISM)**, **Planos de Energia** e **Licença/Chaves do Windows** ficam dedicados na **[4. Aba Sistema](#4-aba-sistema)**.
 
 ### Arquitetura Modular de Perfis (`scripts/*.ps1`)
 A aba Otimização lê dinamicamente os arquivos `.ps1` da pasta **`scripts/`**:
 - **Modo Local**: Lê diretamente `scripts\*.ps1` na pasta da ferramenta.
 - **Modo Remoto**: Consulta a API do GitHub (`repos/marllonferreira/CLI-Master-Win/contents/scripts`) e baixa os perfis `.ps1` disponíveis.
-- **Metadados no Cabeçalho**: As primeiras 15 linhas de cada `.ps1` são analisadas para extrair `# Titulo:` e `# Desc:` (ou `# Descrição:`). Caso omitidos, usa o nome do arquivo como fallback.
+- **Metadados no Cabeçalho**: As primeiras 15 linhas de cada `.ps1` são analisadas para extrair `# Titulo:` e `# Desc:` (ou `# Descrição:`). Caso omitidos, usa o nome do arquivo como fallback:
 
-```powershell
-# Titulo: Exemplo de Perfil de Bancada
-# Desc: Descrição amigável exibida no painel de detalhes da interface.
-```
+        # Titulo: Exemplo de Perfil de Bancada
+        # Desc: Descrição amigável exibida no painel de detalhes da interface.
 
 ### Arquitetura Modular de Remoção de Apps (`apps/*.ps1`)
 As duas listas de remoção de aplicativos são carregadas dinamicamente a partir da pasta **`apps/`** (localmente ou via GitHub no Modo Remoto):
@@ -51,7 +59,7 @@ As duas listas de remoção de aplicativos são carregadas dinamicamente a parti
 - **`apps/terceiros-apps.ps1`**: Lista de aplicativos de terceiros e bloatwares OEM.
 - **Compatibilidade Direta com WinScript**: Basta colar o script exportado do WinScript dentro desses arquivos; o parser extrai automaticamente todos os padrões (`$debloatIds` ou `$packages`) e formata nomes amigáveis na janela **Escolher Apps...**.
 
-### Controles da Interface (Aba 3)
+### Controles da Interface (Aba 2)
 1. **Barra Superior**:
    - **Buscar**: Filtra perfis em tempo real por título, nome do arquivo `.ps1` ou descrição.
    - **Limpar Seleção**: Desmarca o perfil selecionado e limpa a busca (útil quando você deseja rodar apenas o Debloat de Apps ou o MAS).
@@ -63,7 +71,7 @@ As duas listas de remoção de aplicativos são carregadas dinamicamente a parti
 3. **Opções Inferiores & Ordem de Execução**:
    - **Remover Apps Nativos Microsoft**: Checkbox + botão `Escolher Apps...` para seleção individual.
    - **Remover Apps de Terceiros / OEM**: Checkbox + botão `Escolher Apps...` para seleção individual.
-   - **Executar MAS (Ativação Win/Office)**: Executa `irm https://get.activated.win | iex` **sempre após** o perfil `.ps1` e a remoção de apps.
+   - **Executar MAS (Ativação Win/Office)**: Executa `irm https://activated.win | iex` **sempre após** o perfil `.ps1` e a remoção de apps.
    - **Reiniciar Windows Explorer ao finalizar**: Desmarcado por padrão; quando marcado, reinicia o `explorer.exe` como última etapa antes do resumo final.
    - **Executar no PowerShell**: Gera `%TEMP%\CLI-Master-Win-Otimizacao.ps1` injetando automaticamente as funções auxiliares do WinScript e abre uma nova janela dedicada (`powershell.exe -NoProfile -NoExit -ExecutionPolicy Bypass -File ...`) pausando no final para revisão do log.
 
@@ -78,7 +86,7 @@ Todo script `.ps1` executado pela aba Otimização já tem acesso nativo às seg
 
 ---
 
-## 4. Aba **Interface** (Até 13 ajustes reversíveis paginados)
+## 3. Aba **Interface** (Até 13 ajustes reversíveis paginados)
 Painel paginado (**7 itens por página** com navegação `< Anterior` / `Próxima >`) que filtra automaticamente recursos exclusivos do Windows 11 (`Build >= 22000`) quando executado no Windows 10. Todos os itens leem o estado atual do Registro e permitem alternar entre **Ativo** e **Padrão** com 1 clique (além dos botões globais **Reiniciar Explorer** e **Atualizar Status**):
 
 | ID | Recurso | Compatibilidade | O que faz | Estados |
@@ -98,8 +106,7 @@ Painel paginado (**7 itens por página** com navegação `< Anterior` / `Próxim
 | `homegallery` | **Remover Início e Galeria do Explorer** *(Win 11)* / **Abrir Explorer em 'Este Computador' (Sem Recentes)** *(Win 10)* | Win 10 / 11 | Oculta Início/Galeria (Win 11) ou arquivos/pastas recentes (Win 10) e abre direto em 'Este Computador'. | `Ativo` / `Padrão` |
 
 ---
-
-## 5. Aba **Sistema** (8 Cards Paginados — Win 10 / Win 11)
+## 4. Aba **Sistema** (8 Cards Paginados — Win 10 / Win 11)
 Painel de controle direto dividido em **2 páginas (4 cards por página)** com navegação `< Anterior` / `Próxima >` e botão **Atualizar Status do Sistema**:
 
 ### Página 1
@@ -119,7 +126,7 @@ Painel de controle direto dividido em **2 páginas (4 cards por página)** com n
 
 ---
 
-## 6. Aba **Hardware** (Diagnóstico + Tempo Real + Sensores + Estresse)
+## 5. Aba **Hardware** (Diagnóstico + Tempo Real + Sensores + Estresse)
 Carrega o inventário via CIM/WMI em segundo plano (com sobreposição completa de carregamento até a primeira leitura dos sensores) e inicializa o motor `LibreHardwareMonitorLib.dll` + `HidSharp.dll` (local via `libs\` ou em memória via NuGet):
 
 1. **CPU**: Uso atual (%) via sensor e contador do Windows (`% Processor Utility`), clock médio real (MHz), temperatura, VCore e potência (W) em tempo real, além de modelo, socket, núcleos/threads, clock base, caches L1/L2/L3 e botão **Abrir CPU-Z (CPU / Placa-Mãe / RAM)** — extrai `tools\Diag-CPU.zip` (ou baixa do GitHub no Modo Remoto) para `%TEMP%\CLI-Master-DiagCPU`, abre `cpuz_x64.exe`/`cpuz_x32.exe` e limpa tudo ao fechar o programa.
