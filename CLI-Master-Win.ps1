@@ -1590,6 +1590,118 @@ function Show-KeyboardTesterModal {
         [bool]$IsDark = $true
     )
 
+    if (-not ([System.Management.Automation.PSTypeName]'CliKbRawTracker').Type) {
+        Add-Type -WarningAction SilentlyContinue -ReferencedAssemblies System.Windows.Forms @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+
+public class CliKbKeyEventArgs : EventArgs {
+    public Keys KeyCode { get; set; }
+    public bool IsExtended { get; set; }
+    public string SourceLabel { get; set; }
+}
+
+public class CliKbRawTracker : NativeWindow, IDisposable {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RAWINPUTDEVICE { public ushort usUsagePage; public ushort usUsage; public uint dwFlags; public IntPtr hwndTarget; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RAWINPUTHEADER { public uint dwType; public uint dwSize; public IntPtr hDevice; public IntPtr wParam; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RAWKEYBOARD { public ushort MakeCode; public ushort Flags; public ushort Reserved; public ushort VKey; public uint Message; public uint ExtraInformation; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RAWINPUT { public RAWINPUTHEADER header; public RAWKEYBOARD keyboard; }
+
+    [DllImport("user32.dll")] private static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] pRawInputDevices, uint uiNumDevices, uint cbSize);
+    [DllImport("user32.dll")] private static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, IntPtr pData, ref uint pcbSize, uint cbSizeHeader);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint GetRawInputDeviceInfo(IntPtr hDevice, uint uiCommand, StringBuilder pData, ref uint pcbSize);
+
+    public string LastSource = "Teclado";
+
+    public CliKbRawTracker(IntPtr targetHandle) {
+        this.AssignHandle(targetHandle);
+        var rid = new RAWINPUTDEVICE[] { new RAWINPUTDEVICE { usUsagePage = 0x01, usUsage = 0x06, dwFlags = 0x00000100, hwndTarget = targetHandle } };
+        RegisterRawInputDevices(rid, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
+    }
+
+    protected override void WndProc(ref Message m) {
+        if (m.Msg == 0x00FF) {
+            uint size = 0;
+            uint hSize = (uint)Marshal.SizeOf(typeof(RAWINPUTHEADER));
+            GetRawInputData(m.LParam, 0x10000003, IntPtr.Zero, ref size, hSize);
+            if (size > 0) {
+                IntPtr buf = Marshal.AllocHGlobal((int)size);
+                try {
+                    if (GetRawInputData(m.LParam, 0x10000003, buf, ref size, hSize) == size) {
+                        var raw = (RAWINPUT)Marshal.PtrToStructure(buf, typeof(RAWINPUT));
+                        if (raw.header.dwType == 1 && (raw.keyboard.Message == 0x0100 || raw.keyboard.Message == 0x0104)) {
+                            uint nSize = 0;
+                            GetRawInputDeviceInfo(raw.header.hDevice, 0x20000007, null, ref nSize);
+                            string devPath = "";
+                            if (nSize > 0) {
+                                var sb = new StringBuilder((int)nSize);
+                                GetRawInputDeviceInfo(raw.header.hDevice, 0x20000007, sb, ref nSize);
+                                devPath = sb.ToString().ToUpperInvariant();
+                            }
+                            if (devPath.Contains("ACPI") || devPath.Contains("PS2")) LastSource = "Teclado Interno";
+                            else if (devPath.Contains("USB")) LastSource = "Teclado USB";
+                            else if (devPath.Contains("BTH")) LastSource = "Bluetooth";
+                            else LastSource = "Teclado HID";
+                        }
+                    }
+                } finally { Marshal.FreeHGlobal(buf); }
+            }
+        }
+        base.WndProc(ref m);
+    }
+
+    public void Dispose() {
+        try {
+            var rid = new RAWINPUTDEVICE[] { new RAWINPUTDEVICE { usUsagePage = 0x01, usUsage = 0x06, dwFlags = 0x00000001, hwndTarget = IntPtr.Zero } };
+            RegisterRawInputDevices(rid, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
+        } catch {}
+        this.ReleaseHandle();
+    }
+}
+
+public class CliKbMessageFilter : IMessageFilter {
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKey(uint uCode, uint uMapType);
+
+    public CliKbRawTracker Tracker;
+    public event EventHandler<CliKbKeyEventArgs> KeyIntercepted;
+    private const int WM_KEYDOWN = 0x0100;
+    private const int WM_SYSKEYDOWN = 0x0104;
+
+    public bool PreFilterMessage(ref Message m) {
+        if (m.Msg == WM_KEYDOWN || m.Msg == WM_SYSKEYDOWN) {
+            int vk = m.WParam.ToInt32() & 0xFFFF;
+            long lp = m.LParam.ToInt64();
+            bool ext = ((lp >> 24) & 1) == 1;
+            uint scan = (uint)((lp >> 16) & 0xFF);
+            if (vk == 0x10) {
+                uint mapped = MapVirtualKey(scan, 3);
+                if (mapped == 0xA0 || mapped == 0xA1) vk = (int)mapped;
+            }
+            if (vk == 0x11 && !ext && (GetAsyncKeyState(0xA5) & 0x8000) != 0) {
+                return true;
+            }
+            if (KeyIntercepted != null) {
+                string src = (Tracker != null) ? Tracker.LastSource : "Teclado";
+                KeyIntercepted(this, new CliKbKeyEventArgs { KeyCode = (Keys)vk, IsExtended = ext, SourceLabel = src });
+            }
+            return true;
+        }
+        return false;
+    }
+}
+"@
+    }
+
     if ($IsDark) {
         $bgMain = [System.Drawing.Color]::FromArgb(24, 24, 28)
         $bgCard = [System.Drawing.Color]::FromArgb(36, 36, 42)
@@ -1613,7 +1725,7 @@ function Show-KeyboardTesterModal {
 
     $fontSec = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
     $fontNorm = New-Object System.Drawing.Font("Segoe UI", 9.0, [System.Drawing.FontStyle]::Regular)
-    $fontKey = New-Object System.Drawing.Font("Segoe UI", 7.8, [System.Drawing.FontStyle]::Bold)
+    $fontKey = New-Object System.Drawing.Font("Segoe UI", 7.2, [System.Drawing.FontStyle]::Bold)
 
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = "CLI Master Win - Testador de Teclado (ABNT2)"
@@ -1742,26 +1854,26 @@ function Show-KeyboardTesterModal {
     # Linha 4: Shift + \ + ZXCV + , . ; / + Shift
     $ry += 42
     $cx = $ox
-    & $addKey "ShiftKey" "Shift" $cx $ry 50 $kh; $cx += 54
+    & $addKey "LShiftKey" "Shift" $cx $ry 50 $kh; $cx += 54
     $row4 = @(
         @{ C = "OemBackslash"; L = "\" }, @{ C = "Z"; L = "Z" }, @{ C = "X"; L = "X" }, @{ C = "C"; L = "C" },
         @{ C = "V"; L = "V" }, @{ C = "B"; L = "B" }, @{ C = "N"; L = "N" }, @{ C = "M"; L = "M" },
         @{ C = "Oemcomma"; L = "," }, @{ C = "OemPeriod"; L = "." }, @{ C = "OemQuestion"; L = ";" },
-        @{ C = "Oem102"; L = "/" }
+        @{ C = "193"; L = "/" }
     )
     foreach ($k in $row4) { & $addKey $k.C $k.L $cx $ry 38 $kh; $cx += 42 }
-    & $addKey "ShiftKey" "Shift" $cx $ry 58 $kh
+    & $addKey "RShiftKey" "Shift" $cx $ry 58 $kh
 
     # Linha 5: Ctrl + Win + Alt + Espaco + AltGr + Menu + Ctrl
     $ry += 42
     $cx = $ox
-    & $addKey "ControlKey" "Ctrl" $cx $ry 54 $kh; $cx += 58
+    & $addKey "LControlKey" "Ctrl" $cx $ry 54 $kh; $cx += 58
     & $addKey "LWin" "Win" $cx $ry 46 $kh; $cx += 50
-    & $addKey "Menu" "Alt" $cx $ry 46 $kh; $cx += 50
+    & $addKey "LMenu" "Alt" $cx $ry 46 $kh; $cx += 50
     & $addKey "Space" "Espa$([char]0x00E7)o" $cx $ry 244 $kh; $cx += 248
-    & $addKey "Menu" "AltGr" $cx $ry 48 $kh; $cx += 52
+    & $addKey "RMenu" "AltGr" $cx $ry 48 $kh; $cx += 52
     & $addKey "Apps" "Menu" $cx $ry 46 $kh; $cx += 50
-    & $addKey "ControlKey" "Ctrl" $cx $ry 58 $kh
+    & $addKey "RControlKey" "Ctrl" $cx $ry 58 $kh
 
     # Bloco Navegacao
     $ny = $oy + 52
@@ -1804,7 +1916,7 @@ function Show-KeyboardTesterModal {
     & $addKey "NumPad1" "1" $px $py 38 $kh
     & $addKey "NumPad2" "2" ($px + 42) $py 38 $kh
     & $addKey "NumPad3" "3" ($px + 84) $py 38 $kh
-    & $addKey "Return" "Ent" ($px + 126) $py 38 80
+    & $addKey "NumPadEnter" "Ent" ($px + 126) $py 38 80
 
     $py += 42
     & $addKey "NumPad0" "0" $px $py 80 $kh
@@ -1820,18 +1932,24 @@ function Show-KeyboardTesterModal {
     $btnClear = New-Object System.Windows.Forms.Button
     $btnClear.Text = "Limpar Teste"; $btnClear.BackColor = $bgKey; $btnClear.ForeColor = $fgText
     $btnClear.Font = $fontSec; $btnClear.FlatStyle = "Flat"; $btnClear.FlatAppearance.BorderColor = $borderCol
+    $btnClear.TabStop = $false
     $btnClear.Location = New-Object System.Drawing.Point(716, 338); $btnClear.Size = New-Object System.Drawing.Size(130, 34)
     $dlg.Controls.Add($btnClear)
 
     $btnClose = New-Object System.Windows.Forms.Button
     $btnClose.Text = "Fechar"; $btnClose.BackColor = $accent; $btnClose.ForeColor = [System.Drawing.Color]::White
     $btnClose.Font = $fontSec; $btnClose.FlatStyle = "Flat"; $btnClose.FlatAppearance.BorderSize = 0
+    $btnClose.TabStop = $false
     $btnClose.Location = New-Object System.Drawing.Point(858, 338); $btnClose.Size = New-Object System.Drawing.Size(130, 34)
     $btnClose.Add_Click({ $dlg.Close() })
     $dlg.Controls.Add($btnClose)
 
+    $dlg.Add_Shown({ $dlg.ActiveControl = $null })
+
+    $script:KbMacroTrack = @{ LastKey = ""; LastTick = 0; WinPreTested = $false; ShiftPreTested = $false }
     $btnClear.Add_Click({
             $testedSet.Clear()
+            $script:KbMacroTrack = @{ LastKey = ""; LastTick = 0; WinPreTested = $false; ShiftPreTested = $false }
             foreach ($list in $keyMap.Values) {
                 foreach ($entry in $list) {
                     $entry.Box.BackColor = $bgKey
@@ -1840,12 +1958,49 @@ function Show-KeyboardTesterModal {
             }
             $lblStats.Text = "Testadas: 0"
             $lblLastKey.Text = "$([char]0x00DA)ltima tecla: (nenhuma)"
+            $lblLastKey.ForeColor = $fgMuted
+            $dlg.ActiveControl = $null
         })
 
-    $dlg.Add_KeyDown({
+    $kbTracker = New-Object CliKbRawTracker($dlg.Handle)
+    $kbFilter = New-Object CliKbMessageFilter
+    $kbFilter.Tracker = $kbTracker
+    $kbFilter.add_KeyIntercepted({
             param($src, $e)
+            $vkInt = [int]$e.KeyCode
             $kName = "$($e.KeyCode)"
-            $lblLastKey.Text = "$([char]0x00DA)ltima tecla: $kName  (C$([char]0x00F3)digo: $([int]$e.KeyCode))"
+            if ($kName -eq "Return" -and $e.IsExtended) { $kName = "NumPadEnter" }
+            elseif ($kName -eq "ControlKey") { $kName = if ($e.IsExtended) { "RControlKey" } else { "LControlKey" } }
+            elseif ($kName -eq "Menu") { $kName = if ($e.IsExtended) { "RMenu" } else { "LMenu" } }
+            elseif ($vkInt -eq 193) { $kName = "193" }
+            elseif ($vkInt -eq 226) { $kName = "OemBackslash" }
+
+            $nowTick = [Environment]::TickCount
+            $deltaMs = [Math]::Abs($nowTick - $script:KbMacroTrack.LastTick)
+            $prevKey = $script:KbMacroTrack.LastKey
+
+            # Detecta macro de recorte de tela de notebook (LWin + LShiftKey em < 80ms) e mapeia para PrtSc
+            if ((($kName -eq "LShiftKey" -and $prevKey -eq "LWin") -or ($kName -eq "LWin" -and $prevKey -eq "LShiftKey")) -and $deltaMs -lt 80) {
+                if (-not $script:KbMacroTrack.WinPreTested -and $keyMap.ContainsKey("LWin")) {
+                    foreach ($entry in $keyMap["LWin"]) { $entry.Box.BackColor = $bgKey; $entry.Lbl.ForeColor = $fgText }
+                    $testedSet.Remove("LWin")
+                }
+                if (-not $script:KbMacroTrack.ShiftPreTested -and $keyMap.ContainsKey("LShiftKey")) {
+                    foreach ($entry in $keyMap["LShiftKey"]) { $entry.Box.BackColor = $bgKey; $entry.Lbl.ForeColor = $fgText }
+                    $testedSet.Remove("LShiftKey")
+                }
+                $kName = "Snapshot"
+            }
+            else {
+                if ($prevKey -eq "LWin" -and $deltaMs -ge 80 -and $testedSet.ContainsKey("LWin")) { $script:KbMacroTrack.WinPreTested = $true }
+                if ($prevKey -eq "LShiftKey" -and $deltaMs -ge 80 -and $testedSet.ContainsKey("LShiftKey")) { $script:KbMacroTrack.ShiftPreTested = $true }
+                if ($kName -eq "LWin" -and $testedSet.ContainsKey("LWin")) { $script:KbMacroTrack.WinPreTested = $true }
+                if ($kName -eq "LShiftKey" -and $testedSet.ContainsKey("LShiftKey")) { $script:KbMacroTrack.ShiftPreTested = $true }
+            }
+            $script:KbMacroTrack.LastKey = $kName
+            $script:KbMacroTrack.LastTick = $nowTick
+
+            $srcTag = if ($e.SourceLabel) { "[$($e.SourceLabel)] " } else { "" }
             $matched = $false
             if ($keyMap.ContainsKey($kName)) {
                 foreach ($entry in $keyMap[$kName]) {
@@ -1862,14 +2017,23 @@ function Show-KeyboardTesterModal {
                     $matched = $true
                 }
             }
-            if ($kName -eq "OemPeriod" -or $kName -eq "Decimal") {
-                if ($matched) { $lblStats.Text = "Testadas: $($testedSet.Count)" }
-            }
-            elseif ($matched) {
+            if ($matched) {
+                $lblLastKey.Text = "$([char]0x00DA)ltima tecla: $kName ($vkInt) | $srcTag- Recebida [OK]"
+                $lblLastKey.ForeColor = $colOk
                 $lblStats.Text = "Testadas: $($testedSet.Count)"
             }
-            $e.SuppressKeyPress = $true
-            $e.Handled = $true
+            else {
+                $testedSet["EXTRA_$vkInt"] = $true
+                $lblLastKey.Text = "$([char]0x00DA)ltima tecla: $kName ($vkInt) | $srcTag- Sinal recebido [OK] (fora do mapa)"
+                $lblLastKey.ForeColor = $colOk
+                $lblStats.Text = "Testadas: $($testedSet.Count)"
+            }
+        })
+
+    [System.Windows.Forms.Application]::AddMessageFilter($kbFilter)
+    $dlg.Add_FormClosing({
+            try { [System.Windows.Forms.Application]::RemoveMessageFilter($kbFilter) } catch {}
+            try { if ($kbTracker) { $kbTracker.Dispose() } } catch {}
         })
 
     if ($Owner -and -not $Owner.IsDisposed) { [void]$dlg.ShowDialog($Owner) } else { [void]$dlg.ShowDialog() }
@@ -8425,19 +8589,36 @@ finally {
             $sfd.Filter = "Texto (*.txt)|*.txt"
             $sfd.FileName = "Relatorio-Hardware-$($env:COMPUTERNAME).txt"
             if ($sfd.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+                $stripNotes = {
+                    param([string]$Raw)
+                    if ([string]::IsNullOrWhiteSpace($Raw)) { return "" }
+                    $clean = [regex]::Replace($Raw, '(?ms)\r?\n*Nota:.*$', '')
+                    return $clean.TrimEnd()
+                }
+                $cpuClean = & $stripNotes $txtHwCpu.Text
+                $memClean = & $stripNotes $txtHwMem.Text
                 $repParts = @(
                     "$($script:ToolName) v$($script:ToolVersion) - Relat$([char]0x00F3)rio de Hardware",
                     "Data: $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss') | M$([char]0x00E1)quina: $($env:COMPUTERNAME)",
                     "",
-                    $lblCpuLive6.Text, $txtHwCpu.Text, "",
-                    $txtHwBoard.Text, "",
-                    $lblMemLive6.Text, $txtHwMem.Text, "",
-                    $lblGpuLive6.Text, $txtHwGpu.Text, "",
-                    $txtHwDisk.Text, ""
+                    $lblCpuLive6.Text,
+                    $cpuClean,
+                    "",
+                    $txtHwBoard.Text.TrimEnd(),
+                    "",
+                    $lblMemLive6.Text,
+                    $memClean,
+                    "",
+                    $lblGpuLive6.Text,
+                    $txtHwGpu.Text.TrimEnd(),
+                    "",
+                    $txtHwDisk.Text.TrimEnd(),
+                    ""
                 )
                 if ($script:HasBattery6 -and -not [string]::IsNullOrWhiteSpace($script:LastBatReportText6)) {
-                    $repParts += "=== BATERIA ==="
-                    $repParts += $script:LastBatReportText6
+                    $batClean = & $stripNotes $script:LastBatReportText6
+                    $batClean = $batClean -replace '^=== SA[^\r\n]+===', '=== BATERIA ==='
+                    $repParts += $batClean
                     $repParts += ""
                 }
                 if (-not $script:NetInfo6) {
@@ -8445,13 +8626,14 @@ finally {
                     & $renderSelectedNetAdapter6
                 }
                 if (-not [string]::IsNullOrWhiteSpace($script:LastNetReportText6)) {
-                    $repParts += "=== REDE ==="
-                    $repParts += $script:LastNetReportText6
+                    $netClean = & $stripNotes $script:LastNetReportText6
+                    $netClean = $netClean -replace '^=== ADAPTADOR ATIVO SELECIONADO ===', '=== REDE ==='
+                    $repParts += $netClean
                     $repParts += ""
                 }
                 $repParts += "=== SENSORES ==="
                 $repParts += "$($lblCpuTempLive6.Text) | $($lblCpuMaxLive6.Text) | $($lblCpuVoltLive6.Text)"
-                $repParts += $txtSensors6.Text
+                $repParts += $txtSensors6.Text.TrimEnd()
                 $rep = $repParts -join "`r`n"
                 [System.IO.File]::WriteAllText($sfd.FileName, $rep, (New-Object System.Text.UTF8Encoding($true)))
                 $lblStatus6.Text = "Relat$([char]0x00F3)rio salvo em: $($sfd.FileName)"
