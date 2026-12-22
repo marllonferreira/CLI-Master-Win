@@ -9,7 +9,7 @@
 # CONFIGURACOES GLOBAIS E ASSEMBLIES
 # ==============================================================================
 $script:ToolName = "CLI Master Win"
-$script:ToolVersion = "2.2.0"
+$script:ToolVersion = "2.3.0"
 $script:ThemeChoiceIndex = 0
 $script:InitialTabIndex = 1
 $script:RestartGui = $false
@@ -538,9 +538,9 @@ function Search-WindowsUpdateDrivers {
 
     $finalList = @($grouped.Values | Sort-Object Category, Title)
     return [PSCustomObject]@{
-        TotalRaw     = $rawList.Count
-        FilteredOut  = ($rawList.Count - $finalList.Count)
-        Drivers      = $finalList
+        TotalRaw    = $rawList.Count
+        FilteredOut = ($rawList.Count - $finalList.Count)
+        Drivers     = $finalList
     }
 }
 
@@ -1584,6 +1584,869 @@ function Show-ThemedMessageBox {
     return $res
 }
 
+function Show-KeyboardTesterModal {
+    param(
+        [System.Windows.Forms.Form]$Owner = $null,
+        [bool]$IsDark = $true
+    )
+
+    if ($IsDark) {
+        $bgMain = [System.Drawing.Color]::FromArgb(24, 24, 28)
+        $bgCard = [System.Drawing.Color]::FromArgb(36, 36, 42)
+        $bgKey = [System.Drawing.Color]::FromArgb(48, 48, 56)
+        $fgText = [System.Drawing.Color]::FromArgb(242, 242, 247)
+        $fgMuted = [System.Drawing.Color]::FromArgb(175, 175, 190)
+        $borderCol = [System.Drawing.Color]::FromArgb(75, 75, 88)
+        $accent = [System.Drawing.Color]::FromArgb(0, 120, 215)
+        $colOk = [System.Drawing.Color]::FromArgb(40, 167, 98)
+    }
+    else {
+        $bgMain = [System.Drawing.Color]::FromArgb(243, 243, 247)
+        $bgCard = [System.Drawing.Color]::FromArgb(255, 255, 255)
+        $bgKey = [System.Drawing.Color]::FromArgb(236, 236, 244)
+        $fgText = [System.Drawing.Color]::FromArgb(24, 24, 28)
+        $fgMuted = [System.Drawing.Color]::FromArgb(95, 95, 108)
+        $borderCol = [System.Drawing.Color]::FromArgb(190, 190, 205)
+        $accent = [System.Drawing.Color]::FromArgb(0, 103, 192)
+        $colOk = [System.Drawing.Color]::FromArgb(26, 148, 72)
+    }
+
+    $fontSec = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    $fontNorm = New-Object System.Drawing.Font("Segoe UI", 9.0, [System.Drawing.FontStyle]::Regular)
+    $fontKey = New-Object System.Drawing.Font("Segoe UI", 7.8, [System.Drawing.FontStyle]::Bold)
+
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "CLI Master Win - Testador de Teclado (ABNT2)"
+    $dlg.Size = New-Object System.Drawing.Size(1018, 430)
+    $dlg.StartPosition = if ($Owner -and -not $Owner.IsDisposed) { "CenterParent" } else { "CenterScreen" }
+    $dlg.FormBorderStyle = "FixedDialog"
+    $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.KeyPreview = $true
+    $dlg.BackColor = $bgMain; $dlg.ForeColor = $fgText; $dlg.Font = $fontNorm
+
+    $dlg.Add_HandleCreated({
+            if ($IsDark) {
+                try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($dlg.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
+            }
+        })
+
+    $lblHdr = New-Object System.Windows.Forms.Label
+    $lblHdr.Text = "Pressione as teclas do teclado para validar. Teclas testadas ficam marcadas em verde."
+    $lblHdr.Font = $fontSec; $lblHdr.ForeColor = $fgText
+    $lblHdr.Location = New-Object System.Drawing.Point(16, 12); $lblHdr.Size = New-Object System.Drawing.Size(700, 22)
+    $dlg.Controls.Add($lblHdr)
+
+    $lblStats = New-Object System.Windows.Forms.Label
+    $lblStats.Text = "Testadas: 0"
+    $lblStats.Font = $fontSec; $lblStats.ForeColor = $colOk
+    $lblStats.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+    $lblStats.Location = New-Object System.Drawing.Point(730, 12); $lblStats.Size = New-Object System.Drawing.Size(260, 22)
+    $dlg.Controls.Add($lblStats)
+
+    $pnlBoard = New-Object System.Windows.Forms.Panel
+    $pnlBoard.Location = New-Object System.Drawing.Point(16, 42)
+    $pnlBoard.Size = New-Object System.Drawing.Size(972, 286)
+    $pnlBoard.BackColor = $bgCard
+    $pnlBoard.Add_Paint({
+            param($src, $e)
+            $pen = New-Object System.Drawing.Pen($borderCol, 1)
+            $e.Graphics.DrawRectangle($pen, 0, 0, ($src.Width - 1), ($src.Height - 1))
+            $pen.Dispose()
+        })
+    $dlg.Controls.Add($pnlBoard)
+
+    $keyMap = @{}
+    $testedSet = @{}
+
+    $addKey = {
+        param([string]$Code, [string]$Label, [int]$X, [int]$Y, [int]$W = 40, [int]$H = 38)
+        $b = New-Object System.Windows.Forms.Panel
+        $b.Location = New-Object System.Drawing.Point($X, $Y)
+        $b.Size = New-Object System.Drawing.Size($W, $H)
+        $b.BackColor = $bgKey
+        $b.Tag = $Code
+        $b.Add_Paint({
+                param($src, $e)
+                $pen = New-Object System.Drawing.Pen($borderCol, 1)
+                $e.Graphics.DrawRectangle($pen, 0, 0, ($src.Width - 1), ($src.Height - 1))
+                $pen.Dispose()
+            })
+        $l = New-Object System.Windows.Forms.Label
+        $l.Text = $Label
+        $l.Font = $fontKey
+        $l.ForeColor = $fgText
+        $l.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+        $l.Location = New-Object System.Drawing.Point(1, 1)
+        $l.Size = New-Object System.Drawing.Size(($W - 2), ($H - 2))
+        $b.Controls.Add($l)
+        $pnlBoard.Controls.Add($b)
+        if (-not $keyMap.ContainsKey($Code)) {
+            $keyMap[$Code] = New-Object System.Collections.ArrayList
+        }
+        [void]$keyMap[$Code].Add([PSCustomObject]@{ Box = $b; Lbl = $l })
+    }
+
+    $kh = 38; $ox = 12; $oy = 12
+
+    # Linha 0: Esc + F1-F12 + PrtSc/ScrLk/Pause
+    & $addKey "Escape" "Esc" $ox $oy 40 $kh
+    $fx = $ox + 64
+    for ($fi = 1; $fi -le 4; $fi++) { & $addKey "F$fi" "F$fi" $fx $oy 38 $kh; $fx += 42 }
+    $fx += 14
+    for ($fi = 5; $fi -le 8; $fi++) { & $addKey "F$fi" "F$fi" $fx $oy 38 $kh; $fx += 42 }
+    $fx += 14
+    for ($fi = 9; $fi -le 12; $fi++) { & $addKey "F$fi" "F$fi" $fx $oy 38 $kh; $fx += 42 }
+
+    $nx = $ox + 634
+    & $addKey "Snapshot" "PrtSc" $nx $oy 42 $kh
+    & $addKey "Scroll" "ScrLk" ($nx + 46) $oy 42 $kh
+    & $addKey "Pause" "Pause" ($nx + 92) $oy 42 $kh
+
+    # Linha 1: Numeros (ABNT2)
+    $ry = $oy + 52
+    $row1 = @(
+        @{ C = "Oemtilde"; L = "'" }, @{ C = "D1"; L = "1" }, @{ C = "D2"; L = "2" }, @{ C = "D3"; L = "3" },
+        @{ C = "D4"; L = "4" }, @{ C = "D5"; L = "5" }, @{ C = "D6"; L = "6" }, @{ C = "D7"; L = "7" },
+        @{ C = "D8"; L = "8" }, @{ C = "D9"; L = "9" }, @{ C = "D0"; L = "0" }, @{ C = "OemMinus"; L = "-" },
+        @{ C = "Oemplus"; L = "=" }
+    )
+    $cx = $ox
+    foreach ($k in $row1) { & $addKey $k.C $k.L $cx $ry 38 $kh; $cx += 42 }
+    & $addKey "Back" "$([char]0x2190) Bksp" $cx $ry 70 $kh
+
+    # Linha 2: Tab + QWERTY + [
+    $ry += 42
+    $cx = $ox
+    & $addKey "Tab" "Tab" $cx $ry 56 $kh; $cx += 60
+    $row2 = @(
+        @{ C = "Q"; L = "Q" }, @{ C = "W"; L = "W" }, @{ C = "E"; L = "E" }, @{ C = "R"; L = "R" },
+        @{ C = "T"; L = "T" }, @{ C = "Y"; L = "Y" }, @{ C = "U"; L = "U" }, @{ C = "I"; L = "I" },
+        @{ C = "O"; L = "O" }, @{ C = "P"; L = "P" }, @{ C = "OemOpenBrackets"; L = "$([char]0x00B4)" },
+        @{ C = "Oem6"; L = "[" }
+    )
+    foreach ($k in $row2) { & $addKey $k.C $k.L $cx $ry 38 $kh; $cx += 42 }
+    & $addKey "Return" "Enter" $cx $ry 52 80
+
+    # Linha 3: Caps + ASDF + C-cedilha + ~ + ]
+    $ry += 42
+    $cx = $ox
+    & $addKey "Capital" "Caps" $cx $ry 66 $kh; $cx += 70
+    $row3 = @(
+        @{ C = "A"; L = "A" }, @{ C = "S"; L = "S" }, @{ C = "D"; L = "D" }, @{ C = "F"; L = "F" },
+        @{ C = "G"; L = "G" }, @{ C = "H"; L = "H" }, @{ C = "J"; L = "J" }, @{ C = "K"; L = "K" },
+        @{ C = "L"; L = "L" }, @{ C = "Oem1"; L = "$([char]0x00C7)" }, @{ C = "Oem7"; L = "~" },
+        @{ C = "Oem5"; L = "]" }
+    )
+    foreach ($k in $row3) { & $addKey $k.C $k.L $cx $ry 38 $kh; $cx += 42 }
+
+    # Linha 4: Shift + \ + ZXCV + , . ; / + Shift
+    $ry += 42
+    $cx = $ox
+    & $addKey "ShiftKey" "Shift" $cx $ry 50 $kh; $cx += 54
+    $row4 = @(
+        @{ C = "OemBackslash"; L = "\" }, @{ C = "Z"; L = "Z" }, @{ C = "X"; L = "X" }, @{ C = "C"; L = "C" },
+        @{ C = "V"; L = "V" }, @{ C = "B"; L = "B" }, @{ C = "N"; L = "N" }, @{ C = "M"; L = "M" },
+        @{ C = "Oemcomma"; L = "," }, @{ C = "OemPeriod"; L = "." }, @{ C = "OemQuestion"; L = ";" },
+        @{ C = "Oem102"; L = "/" }
+    )
+    foreach ($k in $row4) { & $addKey $k.C $k.L $cx $ry 38 $kh; $cx += 42 }
+    & $addKey "ShiftKey" "Shift" $cx $ry 58 $kh
+
+    # Linha 5: Ctrl + Win + Alt + Espaco + AltGr + Menu + Ctrl
+    $ry += 42
+    $cx = $ox
+    & $addKey "ControlKey" "Ctrl" $cx $ry 54 $kh; $cx += 58
+    & $addKey "LWin" "Win" $cx $ry 46 $kh; $cx += 50
+    & $addKey "Menu" "Alt" $cx $ry 46 $kh; $cx += 50
+    & $addKey "Space" "Espa$([char]0x00E7)o" $cx $ry 244 $kh; $cx += 248
+    & $addKey "Menu" "AltGr" $cx $ry 48 $kh; $cx += 52
+    & $addKey "Apps" "Menu" $cx $ry 46 $kh; $cx += 50
+    & $addKey "ControlKey" "Ctrl" $cx $ry 58 $kh
+
+    # Bloco Navegacao
+    $ny = $oy + 52
+    & $addKey "Insert" "Ins" $nx $ny 42 $kh
+    & $addKey "Home" "Home" ($nx + 46) $ny 42 $kh
+    & $addKey "PageUp" "PgUp" ($nx + 92) $ny 42 $kh
+
+    $ny += 42
+    & $addKey "Delete" "Del" $nx $ny 42 $kh
+    & $addKey "End" "End" ($nx + 46) $ny 42 $kh
+    & $addKey "Next" "PgDn" ($nx + 92) $ny 42 $kh
+
+    # Setas direcionais
+    $ay = $oy + 178
+    & $addKey "Up" "$([char]0x2191)" ($nx + 46) $ay 42 $kh
+    & $addKey "Left" "$([char]0x2190)" $nx ($ay + 42) 42 $kh
+    & $addKey "Down" "$([char]0x2193)" ($nx + 46) ($ay + 42) 42 $kh
+    & $addKey "Right" "$([char]0x2192)" ($nx + 92) ($ay + 42) 42 $kh
+
+    # Teclado Numerico (NumPad)
+    $px = $ox + 784
+    $py = $oy + 52
+    & $addKey "NumLock" "Num" $px $py 38 $kh
+    & $addKey "Divide" "/" ($px + 42) $py 38 $kh
+    & $addKey "Multiply" "*" ($px + 84) $py 38 $kh
+    & $addKey "Subtract" "-" ($px + 126) $py 38 $kh
+
+    $py += 42
+    & $addKey "NumPad7" "7" $px $py 38 $kh
+    & $addKey "NumPad8" "8" ($px + 42) $py 38 $kh
+    & $addKey "NumPad9" "9" ($px + 84) $py 38 $kh
+    & $addKey "Add" "+" ($px + 126) $py 38 80
+
+    $py += 42
+    & $addKey "NumPad4" "4" $px $py 38 $kh
+    & $addKey "NumPad5" "5" ($px + 42) $py 38 $kh
+    & $addKey "NumPad6" "6" ($px + 84) $py 38 $kh
+
+    $py += 42
+    & $addKey "NumPad1" "1" $px $py 38 $kh
+    & $addKey "NumPad2" "2" ($px + 42) $py 38 $kh
+    & $addKey "NumPad3" "3" ($px + 84) $py 38 $kh
+    & $addKey "Return" "Ent" ($px + 126) $py 38 80
+
+    $py += 42
+    & $addKey "NumPad0" "0" $px $py 80 $kh
+    & $addKey "Decimal" "," ($px + 84) $py 38 $kh
+
+    # Rodape
+    $lblLastKey = New-Object System.Windows.Forms.Label
+    $lblLastKey.Text = "$([char]0x00DA)ltima tecla: (nenhuma)"
+    $lblLastKey.Font = $fontSec; $lblLastKey.ForeColor = $fgMuted
+    $lblLastKey.Location = New-Object System.Drawing.Point(16, 344); $lblLastKey.Size = New-Object System.Drawing.Size(600, 24)
+    $dlg.Controls.Add($lblLastKey)
+
+    $btnClear = New-Object System.Windows.Forms.Button
+    $btnClear.Text = "Limpar Teste"; $btnClear.BackColor = $bgKey; $btnClear.ForeColor = $fgText
+    $btnClear.Font = $fontSec; $btnClear.FlatStyle = "Flat"; $btnClear.FlatAppearance.BorderColor = $borderCol
+    $btnClear.Location = New-Object System.Drawing.Point(716, 338); $btnClear.Size = New-Object System.Drawing.Size(130, 34)
+    $dlg.Controls.Add($btnClear)
+
+    $btnClose = New-Object System.Windows.Forms.Button
+    $btnClose.Text = "Fechar"; $btnClose.BackColor = $accent; $btnClose.ForeColor = [System.Drawing.Color]::White
+    $btnClose.Font = $fontSec; $btnClose.FlatStyle = "Flat"; $btnClose.FlatAppearance.BorderSize = 0
+    $btnClose.Location = New-Object System.Drawing.Point(858, 338); $btnClose.Size = New-Object System.Drawing.Size(130, 34)
+    $btnClose.Add_Click({ $dlg.Close() })
+    $dlg.Controls.Add($btnClose)
+
+    $btnClear.Add_Click({
+            $testedSet.Clear()
+            foreach ($list in $keyMap.Values) {
+                foreach ($entry in $list) {
+                    $entry.Box.BackColor = $bgKey
+                    $entry.Lbl.ForeColor = $fgText
+                }
+            }
+            $lblStats.Text = "Testadas: 0"
+            $lblLastKey.Text = "$([char]0x00DA)ltima tecla: (nenhuma)"
+        })
+
+    $dlg.Add_KeyDown({
+            param($src, $e)
+            $kName = "$($e.KeyCode)"
+            $lblLastKey.Text = "$([char]0x00DA)ltima tecla: $kName  (C$([char]0x00F3)digo: $([int]$e.KeyCode))"
+            $matched = $false
+            if ($keyMap.ContainsKey($kName)) {
+                foreach ($entry in $keyMap[$kName]) {
+                    $entry.Box.BackColor = $colOk
+                    $entry.Lbl.ForeColor = [System.Drawing.Color]::White
+                }
+                $testedSet[$kName] = $true
+                $matched = $true
+            }
+            if ($kName -eq "Next" -or $kName -eq "PageDown") {
+                if ($keyMap.ContainsKey("Next")) {
+                    foreach ($entry in $keyMap["Next"]) { $entry.Box.BackColor = $colOk; $entry.Lbl.ForeColor = [System.Drawing.Color]::White }
+                    $testedSet["Next"] = $true
+                    $matched = $true
+                }
+            }
+            if ($kName -eq "OemPeriod" -or $kName -eq "Decimal") {
+                if ($matched) { $lblStats.Text = "Testadas: $($testedSet.Count)" }
+            }
+            elseif ($matched) {
+                $lblStats.Text = "Testadas: $($testedSet.Count)"
+            }
+            $e.SuppressKeyPress = $true
+            $e.Handled = $true
+        })
+
+    if ($Owner -and -not $Owner.IsDisposed) { [void]$dlg.ShowDialog($Owner) } else { [void]$dlg.ShowDialog() }
+    $dlg.Dispose()
+    $fontSec.Dispose()
+    $fontNorm.Dispose()
+    $fontKey.Dispose()
+}
+
+function New-StereoToneWavBytes {
+    param(
+        [string]$ToneProfile = "Sweep",
+        [int]$DurationSec = 4,
+        [string]$Channel = "Both"
+    )
+    if (-not ([System.Management.Automation.PSTypeName]'CliAudioToneGen').Type) {
+        Add-Type -WarningAction SilentlyContinue @"
+using System;
+using System.IO;
+
+public static class CliAudioToneGen {
+    public static byte[] BuildStereoWav(string profile, int durationSec, string channel) {
+        int sampleRate = 44100;
+        int channels = 2;
+        int bitsPerSample = 16;
+        int totalSamples = Math.Max(sampleRate, sampleRate * Math.Max(1, Math.Min(10, durationSec)));
+        int dataSize = totalSamples * channels * (bitsPerSample / 8);
+
+        double startFreq = 440.0;
+        double endFreq = 440.0;
+        bool isSweep = false;
+
+        switch (profile) {
+            case "Sweep": isSweep = true; startFreq = 180.0; endFreq = 5000.0; break;
+            case "180":   startFreq = 180.0; endFreq = 180.0; break;
+            case "1000":  startFreq = 1000.0; endFreq = 1000.0; break;
+            case "3500":  startFreq = 3500.0; endFreq = 3500.0; break;
+            default:      startFreq = 440.0; endFreq = 440.0; break;
+        }
+
+        double leftGain = (channel == "R") ? 0.0 : 0.72;
+        double rightGain = (channel == "L") ? 0.0 : 0.72;
+        int fadeSamples = (int)(sampleRate * 0.015);
+        double phase = 0.0;
+        double logRatio = isSweep ? Math.Log(endFreq / startFreq) : 0.0;
+
+        byte[] wav = new byte[44 + dataSize];
+        using (var ms = new MemoryStream(wav, true))
+        using (var bw = new BinaryWriter(ms)) {
+            bw.Write(new char[] { 'R', 'I', 'F', 'F' });
+            bw.Write(36 + dataSize);
+            bw.Write(new char[] { 'W', 'A', 'V', 'E' });
+            bw.Write(new char[] { 'f', 'm', 't', ' ' });
+            bw.Write(16);
+            bw.Write((short)1);
+            bw.Write((short)channels);
+            bw.Write(sampleRate);
+            bw.Write(sampleRate * channels * (bitsPerSample / 8));
+            bw.Write((short)(channels * (bitsPerSample / 8)));
+            bw.Write((short)bitsPerSample);
+            bw.Write(new char[] { 'd', 'a', 't', 'a' });
+            bw.Write(dataSize);
+
+            for (int i = 0; i < totalSamples; i++) {
+                double tNorm = (double)i / (double)totalSamples;
+                double freq = isSweep ? (startFreq * Math.Exp(logRatio * tNorm)) : startFreq;
+                phase += (2.0 * Math.PI * freq) / sampleRate;
+                double sample = Math.Sin(phase);
+
+                double env = 1.0;
+                if (i < fadeSamples) env = (double)i / fadeSamples;
+                else if (i > totalSamples - fadeSamples) env = (double)(totalSamples - i) / fadeSamples;
+
+                short sL = (short)(sample * env * leftGain * 32767.0);
+                short sR = (short)(sample * env * rightGain * 32767.0);
+                bw.Write(sL);
+                bw.Write(sR);
+            }
+        }
+        return wav;
+    }
+}
+"@
+    }
+    return [CliAudioToneGen]::BuildStereoWav($ToneProfile, $DurationSec, $Channel)
+}
+
+function Show-AudioTesterModal {
+    param(
+        [System.Windows.Forms.Form]$Owner = $null,
+        [bool]$IsDark = $true
+    )
+
+    if ($IsDark) {
+        $bgMain = [System.Drawing.Color]::FromArgb(24, 24, 28)
+        $bgCard = [System.Drawing.Color]::FromArgb(36, 36, 42)
+        $bgInput = [System.Drawing.Color]::FromArgb(48, 48, 56)
+        $fgText = [System.Drawing.Color]::FromArgb(242, 242, 247)
+        $fgMuted = [System.Drawing.Color]::FromArgb(175, 175, 190)
+        $borderCol = [System.Drawing.Color]::FromArgb(75, 75, 88)
+        $accent = [System.Drawing.Color]::FromArgb(0, 120, 215)
+        $colOk = [System.Drawing.Color]::FromArgb(52, 199, 122)
+        $colStop = [System.Drawing.Color]::FromArgb(200, 48, 48)
+    }
+    else {
+        $bgMain = [System.Drawing.Color]::FromArgb(243, 243, 247)
+        $bgCard = [System.Drawing.Color]::FromArgb(255, 255, 255)
+        $bgInput = [System.Drawing.Color]::FromArgb(248, 248, 252)
+        $fgText = [System.Drawing.Color]::FromArgb(24, 24, 28)
+        $fgMuted = [System.Drawing.Color]::FromArgb(95, 95, 108)
+        $borderCol = [System.Drawing.Color]::FromArgb(200, 200, 212)
+        $accent = [System.Drawing.Color]::FromArgb(0, 103, 192)
+        $colOk = [System.Drawing.Color]::FromArgb(16, 137, 62)
+        $colStop = [System.Drawing.Color]::FromArgb(186, 42, 42)
+    }
+
+    $fontTitle = New-Object System.Drawing.Font("Segoe UI", 10.5, [System.Drawing.FontStyle]::Bold)
+    $fontSec = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    $fontNorm = New-Object System.Drawing.Font("Segoe UI", 9.0, [System.Drawing.FontStyle]::Regular)
+    $fontMono = New-Object System.Drawing.Font("Consolas", 8.8, [System.Drawing.FontStyle]::Regular)
+
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "CLI Master Win - Diagn$([char]0x00F3)stico Ac$([char]0x00FA)stico (Est$([char]0x00E9)reo)"
+    $dlg.Size = New-Object System.Drawing.Size(600, 415)
+    $dlg.StartPosition = if ($Owner -and -not $Owner.IsDisposed) { "CenterParent" } else { "CenterScreen" }
+    $dlg.FormBorderStyle = "FixedDialog"
+    $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.BackColor = $bgMain; $dlg.ForeColor = $fgText; $dlg.Font = $fontNorm
+    $dlg.Add_HandleCreated({
+            if ($IsDark) {
+                try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($dlg.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
+            }
+        })
+
+    $lblHdr = New-Object System.Windows.Forms.Label
+    $lblHdr.Text = "Teste de Alto-Falantes / Fones (100% em Mem$([char]0x00F3)ria)"
+    $lblHdr.Font = $fontTitle; $lblHdr.ForeColor = $fgText
+    $lblHdr.Location = New-Object System.Drawing.Point(16, 12); $lblHdr.Size = New-Object System.Drawing.Size(552, 22)
+    $dlg.Controls.Add($lblHdr)
+
+    $devLines = @()
+    try {
+        $sndDevs = @(Get-CimInstance -ClassName Win32_SoundDevice -ErrorAction SilentlyContinue)
+        foreach ($sd in $sndDevs) {
+            $st = if ($sd.Status) { $sd.Status } else { "N/D" }
+            $devLines += "- $($sd.Name)  [$st]"
+        }
+    }
+    catch {}
+    $devText = if ($devLines.Count -gt 0) { ($devLines -join "`r`n") } else { "Nenhum dispositivo de $([char]0x00E1)udio detectado." }
+    $devMeas = [System.Windows.Forms.TextRenderer]::MeasureText(
+        $devText,
+        $fontMono,
+        (New-Object System.Drawing.Size(528, 2000)),
+        [System.Windows.Forms.TextFormatFlags]::WordBreak
+    )
+    $needDevScroll = ($devMeas.Height -gt 190)
+    $txtDevsH = [Math]::Max(64, [Math]::Min(190, ($devMeas.Height + 10)))
+    $pnlDevsH = 30 + $txtDevsH + 10
+    $pnlCtrlY = 40 + $pnlDevsH + 10
+    $footerBtnY = $pnlCtrlY + 174 + 10
+    $dlgAudioH = $footerBtnY + 32 + 54
+
+    $dlg.Size = New-Object System.Drawing.Size(600, $dlgAudioH)
+
+    $pnlDevs = New-Object System.Windows.Forms.Panel
+    $pnlDevs.Location = New-Object System.Drawing.Point(16, 40); $pnlDevs.Size = New-Object System.Drawing.Size(552, $pnlDevsH); $pnlDevs.BackColor = $bgCard
+    $pnlDevs.Add_Paint({
+            param($src, $e)
+            $pen = New-Object System.Drawing.Pen($borderCol, 1)
+            $e.Graphics.DrawRectangle($pen, 0, 0, ($src.Width - 1), ($src.Height - 1))
+            $pen.Dispose()
+        })
+    $dlg.Controls.Add($pnlDevs)
+
+    $lblDevT = New-Object System.Windows.Forms.Label
+    $lblDevT.Text = "Dispositivos de $([char]0x00C1)udio Detectados (Win32_SoundDevice)"
+    $lblDevT.Font = $fontSec; $lblDevT.ForeColor = $fgText
+    $lblDevT.Location = New-Object System.Drawing.Point(12, 8); $lblDevT.Size = New-Object System.Drawing.Size(528, 18)
+    $pnlDevs.Controls.Add($lblDevT)
+
+    $txtDevs = New-Object System.Windows.Forms.TextBox
+    $txtDevs.Multiline = $true; $txtDevs.ReadOnly = $true; $txtDevs.BorderStyle = "None"; $txtDevs.ScrollBars = $(if ($needDevScroll) { "Vertical" } else { "None" }); $txtDevs.TabStop = $false
+    $txtDevs.BackColor = $bgCard; $txtDevs.ForeColor = $fgMuted; $txtDevs.Font = $fontMono
+    $txtDevs.Location = New-Object System.Drawing.Point(12, 30); $txtDevs.Size = New-Object System.Drawing.Size(528, $txtDevsH)
+    $txtDevs.Text = $devText
+    $pnlDevs.Controls.Add($txtDevs)
+
+    $pnlCtrl = New-Object System.Windows.Forms.Panel
+    $pnlCtrl.Location = New-Object System.Drawing.Point(16, $pnlCtrlY); $pnlCtrl.Size = New-Object System.Drawing.Size(552, 174); $pnlCtrl.BackColor = $bgCard
+    $pnlCtrl.Add_Paint({
+            param($src, $e)
+            $pen = New-Object System.Drawing.Pen($borderCol, 1)
+            $e.Graphics.DrawRectangle($pen, 0, 0, ($src.Width - 1), ($src.Height - 1))
+            $pen.Dispose()
+        })
+    $dlg.Controls.Add($pnlCtrl)
+
+    $lblFreq = New-Object System.Windows.Forms.Label
+    $lblFreq.Text = "Frequ$([char]0x00EA)ncia / Perfil:"; $lblFreq.Font = $fontSec; $lblFreq.ForeColor = $fgText
+    $lblFreq.Location = New-Object System.Drawing.Point(14, 18); $lblFreq.AutoSize = $true
+    $pnlCtrl.Controls.Add($lblFreq)
+
+    $cmbFreq = New-StyledComboBox -X 160 -Y 14 -Width 376 -Height 26 -BgInput $bgInput -FgText $fgText -BorderColor $borderCol -Accent $accent
+    $cmbFreq.AddItems(@(
+            "Varredura / Sweep (180 Hz -> 5000 Hz)",
+            "M$([char]0x00E9)dio (440 Hz) - Tom padr$([char]0x00E3)o",
+            "Grave Aud$([char]0x00ED)vel (180 Hz) - Vibra$([char]0x00E7)$([char]0x00E3)o/cone",
+            "M$([char]0x00E9)dio-Agudo (1000 Hz) - Clareza de voz",
+            "Agudo (3500 Hz) - Chiados e estalos"
+        ))
+    $cmbFreq.SetIndex(0)
+    $pnlCtrl.Controls.Add($cmbFreq.Control)
+
+    $lblDur = New-Object System.Windows.Forms.Label
+    $lblDur.Text = "Dura$([char]0x00E7)$([char]0x00E3)o:"; $lblDur.Font = $fontSec; $lblDur.ForeColor = $fgText
+    $lblDur.Location = New-Object System.Drawing.Point(14, 54); $lblDur.AutoSize = $true
+    $pnlCtrl.Controls.Add($lblDur)
+
+    $cmbDur = New-StyledComboBox -X 160 -Y 50 -Width 200 -Height 26 -BgInput $bgInput -FgText $fgText -BorderColor $borderCol -Accent $accent
+    $cmbDur.AddItems(@("2 segundos", "4 segundos", "8 segundos", "Cont$([char]0x00ED)nuo (Loop)"))
+    $cmbDur.SetIndex(1)
+    $pnlCtrl.Controls.Add($cmbDur.Control)
+
+    $lblChTitle = New-Object System.Windows.Forms.Label
+    $lblChTitle.Text = "Canal de Sa$([char]0x00ED)da:"; $lblChTitle.Font = $fontSec; $lblChTitle.ForeColor = $fgText
+    $lblChTitle.Location = New-Object System.Drawing.Point(14, 92); $lblChTitle.AutoSize = $true
+    $pnlCtrl.Controls.Add($lblChTitle)
+
+    $btnLeft = New-Object System.Windows.Forms.Button
+    $btnLeft.Text = "Esquerdo (L)"; $btnLeft.BackColor = $accent; $btnLeft.ForeColor = [System.Drawing.Color]::White
+    $btnLeft.Font = $fontSec; $btnLeft.FlatStyle = "Flat"; $btnLeft.FlatAppearance.BorderSize = 0
+    $btnLeft.Location = New-Object System.Drawing.Point(14, 118); $btnLeft.Size = New-Object System.Drawing.Size(124, 38)
+    $pnlCtrl.Controls.Add($btnLeft)
+
+    $btnRight = New-Object System.Windows.Forms.Button
+    $btnRight.Text = "Direito (R)"; $btnRight.BackColor = $accent; $btnRight.ForeColor = [System.Drawing.Color]::White
+    $btnRight.Font = $fontSec; $btnRight.FlatStyle = "Flat"; $btnRight.FlatAppearance.BorderSize = 0
+    $btnRight.Location = New-Object System.Drawing.Point(146, 118); $btnRight.Size = New-Object System.Drawing.Size(124, 38)
+    $pnlCtrl.Controls.Add($btnRight)
+
+    $btnBoth = New-Object System.Windows.Forms.Button
+    $btnBoth.Text = "Ambos (L + R)"; $btnBoth.BackColor = $accent; $btnBoth.ForeColor = [System.Drawing.Color]::White
+    $btnBoth.Font = $fontSec; $btnBoth.FlatStyle = "Flat"; $btnBoth.FlatAppearance.BorderSize = 0
+    $btnBoth.Location = New-Object System.Drawing.Point(278, 118); $btnBoth.Size = New-Object System.Drawing.Size(124, 38)
+    $pnlCtrl.Controls.Add($btnBoth)
+
+    $btnStop = New-Object System.Windows.Forms.Button
+    $btnStop.Text = "Parar Som"; $btnStop.BackColor = $bgInput; $btnStop.ForeColor = $fgMuted
+    $btnStop.Font = $fontSec; $btnStop.FlatStyle = "Flat"; $btnStop.FlatAppearance.BorderSize = 1; $btnStop.FlatAppearance.BorderColor = $borderCol
+    $btnStop.Location = New-Object System.Drawing.Point(410, 118); $btnStop.Size = New-Object System.Drawing.Size(126, 38)
+    $btnStop.Enabled = $false
+    $pnlCtrl.Controls.Add($btnStop)
+
+    $lblStatus = New-Object System.Windows.Forms.Label
+    $lblStatus.Text = "Estado: Parado. Escolha o perfil e clique em L, R ou Ambos."
+    $lblStatus.Font = $fontSec; $lblStatus.ForeColor = $fgMuted
+    $lblStatus.Location = New-Object System.Drawing.Point(16, ($footerBtnY + 4)); $lblStatus.Size = New-Object System.Drawing.Size(420, 24)
+    $dlg.Controls.Add($lblStatus)
+
+    $btnClose = New-Object System.Windows.Forms.Button
+    $btnClose.Text = "Fechar"; $btnClose.BackColor = $bgInput; $btnClose.ForeColor = $fgText
+    $btnClose.Font = $fontSec; $btnClose.FlatStyle = "Flat"; $btnClose.FlatAppearance.BorderColor = $borderCol
+    $btnClose.Location = New-Object System.Drawing.Point(448, $footerBtnY); $btnClose.Size = New-Object System.Drawing.Size(120, 32)
+    $btnClose.Add_Click({ $dlg.Close() })
+    $dlg.Controls.Add($btnClose)
+
+    $audioState = @{ Player = $null; Stream = $null }
+    $stopTimer = New-Object System.Windows.Forms.Timer
+
+    $stopAudioTest = {
+        param([string]$Msg = "Estado: Parado.")
+        try { $stopTimer.Stop() } catch {}
+        try { if ($audioState.Player) { $audioState.Player.Stop(); $audioState.Player.Dispose() } } catch {}
+        try { if ($audioState.Stream) { $audioState.Stream.Dispose() } } catch {}
+        $audioState.Player = $null
+        $audioState.Stream = $null
+        $btnStop.Enabled = $false
+        $btnStop.BackColor = $bgInput
+        $btnStop.ForeColor = $fgMuted
+        $btnStop.FlatAppearance.BorderSize = 1
+        $lblStatus.Text = $Msg
+        $lblStatus.ForeColor = $fgMuted
+    }
+
+    $stopTimer.Add_Tick({
+            & $stopAudioTest -Msg "Estado: Reprodu$([char]0x00E7)$([char]0x00E3)o conclu$([char]0x00ED)da."
+        })
+
+    $playChannel = {
+        param([string]$Ch)
+        & $stopAudioTest
+        $profCode = switch ($cmbFreq.SelectedIndex) {
+            1 { "440" }
+            2 { "180" }
+            3 { "1000" }
+            4 { "3500" }
+            default { "Sweep" }
+        }
+        $isLoop = ($cmbDur.SelectedIndex -eq 3)
+        $durSec = switch ($cmbDur.SelectedIndex) {
+            0 { 2 }
+            2 { 8 }
+            3 { 4 }
+            default { 4 }
+        }
+        $chTxt = switch ($Ch) { "L" { "Esquerdo (L)" } "R" { "Direito (R)" } default { "Ambos (L + R)" } }
+        try {
+            $lblStatus.Text = "Gerando sinal em mem$([char]0x00F3)ria..."
+            [System.Windows.Forms.Application]::DoEvents()
+            $wavBytes = New-StereoToneWavBytes -ToneProfile $profCode -DurationSec $durSec -Channel $Ch
+            $ms = New-Object System.IO.MemoryStream(, $wavBytes)
+            $player = New-Object System.Media.SoundPlayer($ms)
+            $audioState.Stream = $ms
+            $audioState.Player = $player
+            $btnStop.Enabled = $true
+            $btnStop.BackColor = $colStop
+            $btnStop.ForeColor = [System.Drawing.Color]::White
+            $btnStop.FlatAppearance.BorderSize = 0
+            $lblStatus.ForeColor = $colOk
+            if ($isLoop) {
+                $player.PlayLooping()
+                $lblStatus.Text = "Tocando (Loop): $chTxt"
+            }
+            else {
+                $player.Play()
+                $stopTimer.Interval = ($durSec * 1000) + 150
+                $stopTimer.Start()
+                $lblStatus.Text = "Tocando ($durSec s): $chTxt"
+            }
+        }
+        catch {
+            & $stopAudioTest -Msg "Erro ao reproduzir $([char]0x00E1)udio: $($_.Exception.Message)"
+        }
+    }
+
+    $btnLeft.Add_Click({ & $playChannel "L" })
+    $btnRight.Add_Click({ & $playChannel "R" })
+    $btnBoth.Add_Click({ & $playChannel "Both" })
+    $btnStop.Add_Click({ & $stopAudioTest })
+
+    $dlg.Add_FormClosing({
+            & $stopAudioTest
+            try { $stopTimer.Dispose() } catch {}
+        })
+
+    if ($Owner -and -not $Owner.IsDisposed) { [void]$dlg.ShowDialog($Owner) } else { [void]$dlg.ShowDialog() }
+    $dlg.Dispose()
+    $fontTitle.Dispose()
+    $fontSec.Dispose()
+    $fontNorm.Dispose()
+    $fontMono.Dispose()
+}
+
+function Show-WebcamDiagnosticsModal {
+    param(
+        [System.Windows.Forms.Form]$Owner = $null,
+        [bool]$IsDark = $true
+    )
+
+    if ($IsDark) {
+        $bgMain = [System.Drawing.Color]::FromArgb(24, 24, 28)
+        $bgCard = [System.Drawing.Color]::FromArgb(36, 36, 42)
+        $bgInput = [System.Drawing.Color]::FromArgb(48, 48, 56)
+        $fgText = [System.Drawing.Color]::FromArgb(242, 242, 247)
+        $fgMuted = [System.Drawing.Color]::FromArgb(175, 175, 190)
+        $borderCol = [System.Drawing.Color]::FromArgb(75, 75, 88)
+        $accent = [System.Drawing.Color]::FromArgb(0, 120, 215)
+        $colOk = [System.Drawing.Color]::FromArgb(52, 199, 122)
+        $colWarn = [System.Drawing.Color]::FromArgb(235, 175, 45)
+    }
+    else {
+        $bgMain = [System.Drawing.Color]::FromArgb(243, 243, 247)
+        $bgCard = [System.Drawing.Color]::FromArgb(255, 255, 255)
+        $bgInput = [System.Drawing.Color]::FromArgb(248, 248, 252)
+        $fgText = [System.Drawing.Color]::FromArgb(24, 24, 28)
+        $fgMuted = [System.Drawing.Color]::FromArgb(95, 95, 108)
+        $borderCol = [System.Drawing.Color]::FromArgb(200, 200, 212)
+        $accent = [System.Drawing.Color]::FromArgb(0, 103, 192)
+        $colOk = [System.Drawing.Color]::FromArgb(16, 137, 62)
+        $colWarn = [System.Drawing.Color]::FromArgb(196, 120, 0)
+    }
+
+    $fontTitle = New-Object System.Drawing.Font("Segoe UI", 10.5, [System.Drawing.FontStyle]::Bold)
+    $fontSec = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    $fontNorm = New-Object System.Drawing.Font("Segoe UI", 9.0, [System.Drawing.FontStyle]::Regular)
+    $fontMono = New-Object System.Drawing.Font("Consolas", 8.8, [System.Drawing.FontStyle]::Regular)
+
+    $cams = @()
+    $hasOkCam = $false
+    $signedDrivers = @()
+    try {
+        $signedDrivers = @(Get-CimInstance -ClassName Win32_PnPSignedDriver -ErrorAction SilentlyContinue | Where-Object { $_.DeviceClass -in @("Camera", "Image") })
+    }
+    catch {}
+
+    try {
+        $pnpCams = @(Get-PnpDevice -Class Camera, Image -PresentOnly -ErrorAction SilentlyContinue)
+        foreach ($pc in $pnpCams) {
+            $st = "$($pc.Status)"
+            if ($st -eq "OK") { $hasOkCam = $true }
+            $instId = "$($pc.InstanceId)"
+            $drv = $signedDrivers | Where-Object { $_.DeviceID -eq $instId } | Select-Object -First 1
+            $mfg = if ($drv -and $drv.Manufacturer) { "$($drv.Manufacturer)" } else { "N/D" }
+            $ver = if ($drv -and $drv.DriverVersion) { "$($drv.DriverVersion)" } else { "N/D" }
+            $dtStr = "N/D"
+            if ($drv -and $drv.DriverDate) {
+                try { $dtStr = ([datetime]$drv.DriverDate).ToString("dd/MM/yyyy") } catch {}
+            }
+            $cams += [PSCustomObject]@{
+                Name   = if ($pc.FriendlyName) { "$($pc.FriendlyName)" } else { "C$([char]0x00E2)mera" }
+                Status = $st
+                Class  = "$($pc.Class)"
+                Manuf  = $mfg
+                Ver    = $ver
+                Date   = $dtStr
+                HwId   = $instId
+            }
+        }
+    }
+    catch {}
+
+    $hasCamApp = $false
+    try {
+        $camPkg = Get-AppxPackage -Name "Microsoft.WindowsCamera" -ErrorAction SilentlyContinue
+        if ($camPkg) { $hasCamApp = $true }
+    }
+    catch {}
+
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "CLI Master Win - Diagn$([char]0x00F3)stico T$([char]0x00E9)cnico de Webcam"
+    $dlg.Size = New-Object System.Drawing.Size(650, 440)
+    $dlg.StartPosition = if ($Owner -and -not $Owner.IsDisposed) { "CenterParent" } else { "CenterScreen" }
+    $dlg.FormBorderStyle = "FixedDialog"
+    $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.BackColor = $bgMain; $dlg.ForeColor = $fgText; $dlg.Font = $fontNorm
+    $dlg.Add_HandleCreated({
+            if ($IsDark) {
+                try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($dlg.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
+            }
+        })
+
+    $lblHdr = New-Object System.Windows.Forms.Label
+    $lblHdr.Text = if ($cams.Count -eq 0) {
+        "Nenhuma c$([char]0x00E2)mera detectada"
+    }
+    elseif ($hasOkCam) {
+        "Webcam detectada e driver ativo (OK)"
+    }
+    else {
+        "Webcam detectada com alerta/erro de driver"
+    }
+    $lblHdr.Font = $fontTitle
+    $lblHdr.ForeColor = if ($hasOkCam) { $colOk } else { $colWarn }
+    $repLines = @("=== DISPOSITIVOS DE C$([char]0x00C2)MERA / IMAGEM ===", "")
+    if ($cams.Count -eq 0) {
+        $repLines += "Nenhuma c$([char]0x00E2)mera integrada ou USB foi detectada nas classes Camera/Image."
+        $repLines += "Verifique a conex$([char]0x00E3)o f$([char]0x00ED)sica, trava de privacidade ou se o driver est$([char]0x00E1) ausente."
+    }
+    else {
+        foreach ($cm in $cams) {
+            $stDesc = switch ($cm.Status) {
+                "OK" { "OK (Ativa / Funcionando)" }
+                "Error" { "Erro (Falha no driver ou dispositivo)" }
+                "Unknown" { "Desconhecido / Desconectado" }
+                default { $cm.Status }
+            }
+            $repLines += "Modelo / Nome  : $($cm.Name)"
+            $repLines += "Status         : $stDesc"
+            $repLines += "Classe         : $($cm.Class)"
+            $repLines += "Fabricante     : $($cm.Manuf)"
+            $repLines += "Vers$([char]0x00E3)o / Data  : $($cm.Ver)  |  $($cm.Date)"
+            $repLines += "Hardware ID    : $($cm.HwId)"
+            $repLines += "------------------------------------------------------------"
+        }
+    }
+    $repText = ($repLines -join "`r`n").TrimEnd()
+
+    $noteTxt = "Nota: A imagem ao vivo n$([char]0x00E3)o $([char]0x00E9) aberta nesta janela para evitar consumo elevado de CPU/mem$([char]0x00F3)ria e garantir estabilidade em computadores mais antigos de bancada.`r`n`r`n"
+    if ($hasOkCam) {
+        $noteTxt += "Tudo indica que o hardware e o driver est$([char]0x00E3)o funcionando. Para validar a imagem, abra o app C$([char]0x00E2)mera do Windows ou um navegador."
+    }
+    else {
+        $noteTxt += "Verifique o Gerenciador de Dispositivos (aba Sistema) caso haja falha de driver ou dispositivo ausente."
+    }
+
+    $camCardW = 668
+    $camTextW = $camCardW - 24
+    $repMeas = [System.Windows.Forms.TextRenderer]::MeasureText(
+        $repText,
+        $fontMono,
+        (New-Object System.Drawing.Size($camTextW, 2000)),
+        [System.Windows.Forms.TextFormatFlags]::WordBreak
+    )
+    $needRepScroll = ($repMeas.Height -gt 320)
+    $txtRepH = [Math]::Max(130, [Math]::Min(320, ($repMeas.Height + 12)))
+    $pnlRepH = $txtRepH + 20
+
+    $noteMeas = [System.Windows.Forms.TextRenderer]::MeasureText(
+        $noteTxt,
+        $fontNorm,
+        (New-Object System.Drawing.Size(($camCardW - 28), 2000)),
+        [System.Windows.Forms.TextFormatFlags]::WordBreak
+    )
+    $lblNoteH = [Math]::Max(68, ($noteMeas.Height + 12))
+    $pnlNoteH = $lblNoteH + 20
+    $pnlNoteY = 40 + $pnlRepH + 10
+    $camBtnY = $pnlNoteY + $pnlNoteH + 12
+    $dlgCamH = $camBtnY + 34 + 54
+
+    $dlg.Size = New-Object System.Drawing.Size(716, $dlgCamH)
+    $lblHdr.Size = New-Object System.Drawing.Size($camCardW, 22)
+    $dlg.Controls.Add($lblHdr)
+
+    $pnlRep = New-Object System.Windows.Forms.Panel
+    $pnlRep.Location = New-Object System.Drawing.Point(16, 40); $pnlRep.Size = New-Object System.Drawing.Size($camCardW, $pnlRepH); $pnlRep.BackColor = $bgCard
+    $pnlRep.Add_Paint({
+            param($src, $e)
+            $pen = New-Object System.Drawing.Pen($borderCol, 1)
+            $e.Graphics.DrawRectangle($pen, 0, 0, ($src.Width - 1), ($src.Height - 1))
+            $pen.Dispose()
+        })
+    $dlg.Controls.Add($pnlRep)
+
+    $txtRep = New-Object System.Windows.Forms.TextBox
+    $txtRep.Multiline = $true; $txtRep.ReadOnly = $true; $txtRep.BorderStyle = "None"; $txtRep.ScrollBars = $(if ($needRepScroll) { "Vertical" } else { "None" }); $txtRep.TabStop = $false
+    $txtRep.BackColor = $bgCard; $txtRep.ForeColor = $fgText; $txtRep.Font = $fontMono
+    $txtRep.Location = New-Object System.Drawing.Point(12, 10); $txtRep.Size = New-Object System.Drawing.Size($camTextW, $txtRepH)
+    $txtRep.Text = $repText
+    $pnlRep.Controls.Add($txtRep)
+
+    $pnlNote = New-Object System.Windows.Forms.Panel
+    $pnlNote.Location = New-Object System.Drawing.Point(16, $pnlNoteY); $pnlNote.Size = New-Object System.Drawing.Size($camCardW, $pnlNoteH); $pnlNote.BackColor = $bgCard
+    $pnlNote.Add_Paint({
+            param($src, $e)
+            $pen = New-Object System.Drawing.Pen($borderCol, 1)
+            $e.Graphics.DrawRectangle($pen, 0, 0, ($src.Width - 1), ($src.Height - 1))
+            $pen.Dispose()
+            $bar = New-Object System.Drawing.SolidBrush($accent)
+            $e.Graphics.FillRectangle($bar, 0, 0, 4, $src.Height)
+            $bar.Dispose()
+        })
+    $dlg.Controls.Add($pnlNote)
+
+    $lblNote = New-Object System.Windows.Forms.Label
+    $lblNote.Font = $fontNorm; $lblNote.ForeColor = $fgMuted
+    $lblNote.Location = New-Object System.Drawing.Point(14, 10); $lblNote.Size = New-Object System.Drawing.Size(($camCardW - 28), $lblNoteH)
+    $lblNote.Text = $noteTxt
+    $pnlNote.Controls.Add($lblNote)
+
+    if ($hasOkCam -and $hasCamApp) {
+        $btnOpenCam = New-Object System.Windows.Forms.Button
+        $btnOpenCam.Text = "Abrir C$([char]0x00E2)mera do Windows"
+        $btnOpenCam.BackColor = $accent; $btnOpenCam.ForeColor = [System.Drawing.Color]::White
+        $btnOpenCam.Font = $fontSec; $btnOpenCam.FlatStyle = "Flat"; $btnOpenCam.FlatAppearance.BorderSize = 0
+        $btnOpenCam.Location = New-Object System.Drawing.Point(16, $camBtnY); $btnOpenCam.Size = New-Object System.Drawing.Size(220, 34)
+        $btnOpenCam.Add_Click({
+                try { Start-Process "microsoft.windows.camera:" } catch {}
+            })
+        $dlg.Controls.Add($btnOpenCam)
+    }
+
+    $btnClose = New-Object System.Windows.Forms.Button
+    $btnClose.Text = "Fechar"; $btnClose.BackColor = $bgInput; $btnClose.ForeColor = $fgText
+    $btnClose.Font = $fontSec; $btnClose.FlatStyle = "Flat"; $btnClose.FlatAppearance.BorderColor = $borderCol
+    $btnClose.Location = New-Object System.Drawing.Point((16 + $camCardW - 120), $camBtnY); $btnClose.Size = New-Object System.Drawing.Size(120, 34)
+    $btnClose.Add_Click({ $dlg.Close() })
+    $dlg.Controls.Add($btnClose)
+
+    if ($Owner -and -not $Owner.IsDisposed) { [void]$dlg.ShowDialog($Owner) } else { [void]$dlg.ShowDialog() }
+    $dlg.Dispose()
+    $fontTitle.Dispose()
+    $fontSec.Dispose()
+    $fontNorm.Dispose()
+    $fontMono.Dispose()
+}
+
 function Get-InterfaceTweaksCatalog {
     $curBuild = 0
     try { $curBuild = [int](Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -Name "CurrentBuildNumber" -ErrorAction Stop).CurrentBuildNumber } catch {}
@@ -1593,12 +2456,13 @@ function Get-InterfaceTweaksCatalog {
         [PSCustomObject]@{
             Id                      = "darkmode"
             Win11Only               = $false
+            ShortName               = "Modo Escuro"
             Name                    = "Modo Escuro (Apps e Sistema)"
             Description             = "Alterna entre o tema escuro e o tema claro para aplicativos e barra de tarefas."
             ActiveLabel             = "Escuro"
             DefaultLabel            = "Claro"
-            EnableText              = "Ativar Escuro"
-            DisableText             = "Voltar p/ Claro"
+            EnableText              = "Modo Escuro"
+            DisableText             = "Modo Claro"
             RequiresExplorerRestart = $true
             TestScript              = {
                 try {
@@ -1618,13 +2482,14 @@ function Get-InterfaceTweaksCatalog {
         },
         [PSCustomObject]@{
             Id                      = "classicmenu"
-Win11Only               = $true
+            Win11Only               = $true
+            ShortName               = "Menu Contexto Cl$([char]0x00E1)ssico"
             Name                    = "Menu de Contexto Cl$([char]0x00E1)ssico (Windows 10)"
             Description             = "No Windows 11, alterna entre o menu completo cl$([char]0x00E1)ssico e o menu moderno reduzido."
-            ActiveLabel             = "Cl$([char]0x00E1)ssico (Win10)"
+            ActiveLabel             = "Cl$([char]0x00E1)ssico"
             DefaultLabel            = "Padr$([char]0x00E3)o (Win11)"
-            EnableText              = "Ativar Cl$([char]0x00E1)ssico"
-            DisableText             = "Voltar p/ Win11"
+            EnableText              = "Cl$([char]0x00E1)ssico"
+            DisableText             = "Menu Win11"
             RequiresExplorerRestart = $true
             TestScript              = {
                 return (Test-Path -LiteralPath "Registry::HKEY_CURRENT_USER\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32")
@@ -1638,12 +2503,13 @@ Win11Only               = $true
         },
         [PSCustomObject]@{
             Id                      = "photoviewer"
+            ShortName               = "Fotos Cl$([char]0x00E1)ssico"
             Name                    = "Visualizador de Fotos Cl$([char]0x00E1)ssico"
             Description             = "Habilita o Visualizador de Fotos cl$([char]0x00E1)ssico do Windows na lista 'Abrir com' (via PhotoViewer.dll)."
             ActiveLabel             = "Ativo"
             DefaultLabel            = "Padr$([char]0x00E3)o"
             EnableText              = "Ativar"
-            DisableText             = "Remover"
+            DisableText             = "Desativar"
             RequiresExplorerRestart = $false
             TestScript              = {
                 return (Test-Path -LiteralPath "Registry::HKEY_CLASSES_ROOT\Applications\photoviewer.dll\shell\open\command")
@@ -1661,6 +2527,7 @@ Win11Only               = $true
         },
         [PSCustomObject]@{
             Id                      = "filextensions"
+            ShortName               = "Extens$([char]0x00F5)es de Arquivos"
             Name                    = "Mostrar Extens$([char]0x00F5)es de Arquivos"
             Description             = "Exibe extens$([char]0x00F5)es conhecidas (.exe, .pdf, .jpg, .txt) no Explorador de Arquivos."
             ActiveLabel             = "Vis$([char]0x00ED)veis"
@@ -1684,7 +2551,8 @@ Win11Only               = $true
         },
         [PSCustomObject]@{
             Id                      = "endtask"
-Win11Only               = $true
+            Win11Only               = $true
+            ShortName               = "Finalizar Tarefa (Barra)"
             Name                    = "Bot$([char]0x00E3)o 'Finalizar Tarefa' na Barra"
             Description             = "Adiciona 'Finalizar Tarefa' ao clicar com o bot$([char]0x00E3)o direito em apps na barra de tarefas."
             ActiveLabel             = "Ativo"
@@ -1708,6 +2576,7 @@ Win11Only               = $true
         },
         [PSCustomObject]@{
             Id                      = "hiddenfiles"
+            ShortName               = "Arquivos Ocultos"
             Name                    = "Mostrar Arquivos e Pastas Ocultas"
             Description             = "Exibe arquivos e pastas ocultas (como AppData e ProgramData) no Explorer."
             ActiveLabel             = "Vis$([char]0x00ED)veis"
@@ -1731,12 +2600,13 @@ Win11Only               = $true
         },
         [PSCustomObject]@{
             Id                      = "taskbarleft"
-Win11Only               = $true
+            Win11Only               = $true
+            ShortName               = "Barra $([char]0x00E0) Esquerda"
             Name                    = "Barra de Tarefas $([char]0x00E0) Esquerda (Win11)"
             Description             = "Alinha os $([char]0x00ED)cones da barra de tarefas $([char]0x00E0) esquerda (estilo Windows 10) ou ao centro."
             ActiveLabel             = "Esquerda"
             DefaultLabel            = "Centro"
-            EnableText              = "Mover p/ Esq."
+            EnableText              = "Alinhar $([char]0x00E0) Esq."
             DisableText             = "Centralizar"
             RequiresExplorerRestart = $false
             TestScript              = {
@@ -1755,7 +2625,8 @@ Win11Only               = $true
         },
         [PSCustomObject]@{
             Id                      = "recentapps"
-Win11Only               = $true
+            Win11Only               = $true
+            ShortName               = "Ocultar Recentes (Iniciar)"
             Name                    = "Ocultar Apps Recentes no Iniciar"
             Description             = "Remove a se$([char]0x00E7)$([char]0x00E3)o 'Adicionados recentemente' no Menu Iniciar."
             ActiveLabel             = "Ocultos"
@@ -1779,13 +2650,14 @@ Win11Only               = $true
         },
         [PSCustomObject]@{
             Id                      = "settingshome"
-Win11Only               = $true
+            Win11Only               = $true
+            ShortName               = "Ocultar In$([char]0x00ED)cio (Config.)"
             Name                    = "Ocultar P$([char]0x00E1)gina Inicial das Configura$([char]0x00E7)$([char]0x00F5)es"
             Description             = "Remove a aba 'In$([char]0x00ED)cio' (com recomenda$([char]0x00E7)$([char]0x00F5)es) das Configura$([char]0x00E7)$([char]0x00F5)es do Windows 11."
             ActiveLabel             = "Oculta"
             DefaultLabel            = "Vis$([char]0x00ED)vel"
             EnableText              = "Ocultar"
-            DisableText             = "Restaurar"
+            DisableText             = "Mostrar"
             RequiresExplorerRestart = $false
             TestScript              = {
                 try {
@@ -1804,6 +2676,7 @@ Win11Only               = $true
         [PSCustomObject]@{
             Id                      = "desktopicons"
             Win11Only               = $false
+            ShortName               = "$([char]0x00CD)cones $([char]0x00C1)rea de Trabalho"
             Name                    = "$([char]0x00CD)cones na $([char]0x00C1)rea de Trabalho (Este Computador e Usu$([char]0x00E1)rio)"
             Description             = "Exibe ou oculta os $([char]0x00ED)cones cl$([char]0x00E1)ssicos 'Este Computador' e 'Pasta do Usu$([char]0x00E1)rio' na $([char]0x00C1)rea de Trabalho."
             ActiveLabel             = "Vis$([char]0x00ED)veis"
@@ -1821,17 +2694,18 @@ Win11Only               = $true
             EnableScript            = {
                 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" /v "{20D04FE0-3AEA-1069-A2D8-08002B30309D}" /t REG_DWORD /d 0 /f | Out-Null
                 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" /v "{59031a47-3f72-44a7-89c5-5595fe6b30ee}" /t REG_DWORD /d 0 /f | Out-Null
-                rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True 2>$null | Out-Null
+                rundll32.exe user32.dll, UpdatePerUserSystemParameters 1, True 2>$null | Out-Null
             }
             DisableScript           = {
                 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" /v "{20D04FE0-3AEA-1069-A2D8-08002B30309D}" /t REG_DWORD /d 1 /f | Out-Null
                 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" /v "{59031a47-3f72-44a7-89c5-5595fe6b30ee}" /t REG_DWORD /d 1 /f | Out-Null
-                rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True 2>$null | Out-Null
+                rundll32.exe user32.dll, UpdatePerUserSystemParameters 1, True 2>$null | Out-Null
             }
         },
         [PSCustomObject]@{
             Id                      = "hidesearch"
             Win11Only               = $false
+            ShortName               = "Ocultar Pesquisa (Barra)"
             Name                    = "Ocultar Pesquisa na Barra de Tarefas"
             Description             = "Oculta a caixa ou $([char]0x00ED)cone de pesquisa na barra de tarefas para liberar espa$([char]0x00E7)o."
             ActiveLabel             = "Oculta"
@@ -1856,6 +2730,7 @@ Win11Only               = $true
         [PSCustomObject]@{
             Id                      = "hidetaskview"
             Win11Only               = $false
+            ShortName               = "Ocultar Vis$([char]0x00E3)o de Tarefas"
             Name                    = "Ocultar Bot$([char]0x00E3)o 'Vis$([char]0x00E3)o de Tarefas' na Barra"
             Description             = "Remove o $([char]0x00ED)cone de m$([char]0x00FA)ltiplas $([char]0x00E1)reas de trabalho da barra de tarefas."
             ActiveLabel             = "Oculto"
@@ -1880,12 +2755,13 @@ Win11Only               = $true
         [PSCustomObject]@{
             Id                      = "homegallery"
             Win11Only               = $false
+            ShortName               = "Explorer: Este Computador"
             Name                    = if ($isWin11) { "Remover In$([char]0x00ED)cio e Galeria do Explorer" } else { "Abrir Explorer em 'Este Computador' (Sem Recentes)" }
             Description             = if ($isWin11) { "Oculta In$([char]0x00ED)cio e Galeria do painel esquerdo e abre direto em 'Este Computador'." } else { "Oculta arquivos e pastas recentes no Acesso R$([char]0x00E1)pido e abre direto em 'Este Computador'." }
             ActiveLabel             = "Ativo"
             DefaultLabel            = "Padr$([char]0x00E3)o"
             EnableText              = "Ativar"
-            DisableText             = "Restaurar"
+            DisableText             = "Desativar"
             RequiresExplorerRestart = $true
             TestScript              = {
                 try {
@@ -2147,6 +3023,7 @@ function Initialize-HardwareSensorEngine {
                 $comp.IsMemoryEnabled = $true
                 $comp.IsStorageEnabled = $true
                 $comp.IsControllerEnabled = $true
+                try { $comp.IsBatteryEnabled = $true } catch {}
                 $comp.Open()
                 $state.Computer = $comp
                 $state.Available = $true
@@ -2157,6 +3034,144 @@ function Initialize-HardwareSensorEngine {
         $state.Error = $_.Exception.Message
     }
     return $state
+}
+
+function Get-NetworkDiagnosticsInfo {
+    $activeList = @()
+    $allPhysList = @()
+    try {
+        $phys = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Sort-Object Name)
+        foreach ($ad in $phys) {
+            $pmt = "$($ad.PhysicalMediaType)"
+            $isWifi = ($pmt -match '(?i)802\.11|Wireless|Wi-?Fi' -or "$($ad.Name) $($ad.InterfaceDescription)" -match '(?i)Wi-?Fi|Wireless|WLAN|802\.11')
+            $connType = if ($isWifi) { "Wi-Fi" } else { "Cabo (Ethernet)" }
+            $speedTxt = if ($ad.LinkSpeed) { "$($ad.LinkSpeed)".Trim() } else { "N/D" }
+            $macTxt = if ($ad.MacAddress) { "$($ad.MacAddress)".Trim() } else { "N/D" }
+            $statusTxt = "$($ad.Status)".Trim()
+
+            $ipObj = $null
+            $ipv4Txt = "N/D"
+            $gwTxt = "N/D"
+            $dnsTxt = "Autom$([char]0x00E1)tico / N/D"
+            $srvs = @()
+            try {
+                $ipObj = Get-NetIPConfiguration -InterfaceIndex $ad.ifIndex -ErrorAction SilentlyContinue
+                if ($ipObj) {
+                    $ips = @($ipObj.IPv4Address | ForEach-Object { $_.IPAddress } | Where-Object { $_ })
+                    if ($ips.Count -gt 0) { $ipv4Txt = ($ips -join ", ") }
+                    $gws = @($ipObj.IPv4DefaultGateway | ForEach-Object { $_.NextHop } | Where-Object { $_ })
+                    if ($gws.Count -gt 0) { $gwTxt = ($gws -join ", ") }
+                }
+            }
+            catch {}
+            try {
+                $dnsRes = Get-DnsClientServerAddress -InterfaceIndex $ad.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
+                $srvs = @($dnsRes.ServerAddresses | Where-Object { $_ })
+                if ($srvs.Count -gt 0) { $dnsTxt = ($srvs -join ", ") }
+            }
+            catch {}
+
+            $isStaticDns = $false
+            try {
+                $ifGuid = "$($ad.InterfaceGuid)".Trim()
+                if ($ifGuid) {
+                    $regIf = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$ifGuid" -ErrorAction SilentlyContinue
+                    if ($regIf -and -not [string]::IsNullOrWhiteSpace($regIf.NameServer)) {
+                        $isStaticDns = $true
+                    }
+                }
+            }
+            catch {}
+
+            $dnsMode = if ($isStaticDns) {
+                if ($srvs.Count -ge 2 -and $srvs[0] -eq "1.1.1.1" -and $srvs[1] -eq "8.8.8.8") { "Fast" } else { "Custom" }
+            }
+            else {
+                "DHCP"
+            }
+            $dnsProfileTxt = switch ($dnsMode) {
+                "Fast" { "DNS R$([char]0x00E1)pido (Cloudflare / Google)" }
+                "Custom" { "DNS Personalizado (Manual)" }
+                default { "DNS Autom$([char]0x00E1)tico (DHCP)" }
+            }
+
+            $item = [PSCustomObject]@{
+                Name           = "$($ad.Name)".Trim()
+                Description    = "$($ad.InterfaceDescription)".Trim()
+                InterfaceIndex = [int]$ad.ifIndex
+                Status         = $statusTxt
+                ConnectionType = $connType
+                LinkSpeed      = $speedTxt
+                MacAddress     = $macTxt
+                IPv4           = $ipv4Txt
+                Gateway        = $gwTxt
+                DnsServers     = $dnsTxt
+                DnsMode        = $dnsMode
+                DnsProfile     = $dnsProfileTxt
+                DisplayLabel   = "$($ad.Name) - $connType ($speedTxt)"
+            }
+            $allPhysList += $item
+            if ($statusTxt -eq "Up") { $activeList += $item }
+        }
+    }
+    catch {}
+    return [PSCustomObject]@{
+        Active   = @($activeList)
+        Physical = @($allPhysList)
+    }
+}
+
+function Get-BatteryFallbackInfo {
+    $res = [PSCustomObject]@{
+        Present     = $false
+        Name        = ""
+        ChargePct   = $null
+        StateText   = "Desconhecido"
+        DesignedMWh = $null
+        FullMWh     = $null
+        CycleCount  = $null
+    }
+    try {
+        $wb = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $wb) { return $res }
+        $res.Present = $true
+        $res.Name = if ($wb.Name) { "$($wb.Name)".Trim() } else { "Bateria do Sistema" }
+        if ($null -ne $wb.EstimatedChargeRemaining) { $res.ChargePct = [math]::Round([double]$wb.EstimatedChargeRemaining, 0) }
+        $res.StateText = switch ([int]$wb.BatteryStatus) {
+            1 { "Na Bateria" }
+            2 { "Conectado" }
+            3 { "Totalmente Carregada" }
+            6 { "Carregando" }
+            7 { "Carregando" }
+            8 { "Carregando" }
+            9 { "Carregando" }
+            default { "Conectado" }
+        }
+    }
+    catch { return $res }
+
+    try {
+        $sd = Get-CimInstance -Namespace "root\wmi" -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($sd -and $sd.DesignedCapacity -and [double]$sd.DesignedCapacity -gt 0) {
+            $res.DesignedMWh = [math]::Round([double]$sd.DesignedCapacity, 0)
+        }
+    }
+    catch {}
+    try {
+        $fc = Get-CimInstance -Namespace "root\wmi" -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($fc -and $fc.FullChargedCapacity -and [double]$fc.FullChargedCapacity -gt 0) {
+            $res.FullMWh = [math]::Round([double]$fc.FullChargedCapacity, 0)
+        }
+    }
+    catch {}
+    try {
+        $cc = Get-CimInstance -Namespace "root\wmi" -ClassName BatteryCycleCount -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cc -and $null -ne $cc.CycleCount -and [int]$cc.CycleCount -gt 0) {
+            $res.CycleCount = [int]$cc.CycleCount
+        }
+    }
+    catch {}
+    return $res
 }
 
 function Get-HardwareSensorsSnapshot {
@@ -2180,25 +3195,37 @@ function Get-HardwareSensorsSnapshot {
     }
 
     $snap = [PSCustomObject]@{
-        CpuTemp      = $null
-        CpuVoltage   = $null
-        CpuPowerW    = $null
-        CpuClockMHz  = $null
-        CpuLoadPct   = $null
-        CpuUtilPct   = $winCpuUtilVal
-        MemUsedGB    = $null
-        MemAvailGB   = $null
-        MemLoadPct   = $null
-        GpuName      = ""
-        GpuTemp      = $null
-        GpuLoadPct   = $null
-        GpuClockMHz  = $null
-        GpuMemMB     = $null
-        DiskLoadPct  = $null
-        DiskReadMBs  = $null
-        DiskWriteMBs = $null
-        DiskTemps    = @()
-        FansRpm      = @()
+        CpuTemp            = $null
+        CpuVoltage         = $null
+        CpuPowerW          = $null
+        CpuClockMHz        = $null
+        CpuLoadPct         = $null
+        CpuUtilPct         = $winCpuUtilVal
+        MemUsedGB          = $null
+        MemAvailGB         = $null
+        MemLoadPct         = $null
+        GpuName            = ""
+        GpuTemp            = $null
+        GpuLoadPct         = $null
+        GpuClockMHz        = $null
+        GpuMemMB           = $null
+        DiskLoadPct        = $null
+        DiskReadMBs        = $null
+        DiskWriteMBs       = $null
+        DiskTemps          = @()
+        FansRpm            = @()
+        HasBattery         = $false
+        BatteryName        = ""
+        BatteryChargePct   = $null
+        BatteryVoltageV    = $null
+        BatteryCurrentA    = $null
+        BatteryRateW       = $null
+        BatteryDesignedMWh = $null
+        BatteryFullMWh     = $null
+        BatteryRemainMWh   = $null
+        BatteryDegradPct   = $null
+        BatteryState       = ""
+        BatteryCycles      = $null
     }
 
 
@@ -2245,6 +3272,28 @@ function Get-HardwareSensorsSnapshot {
             }
             catch {}
         }
+        if ($Scope -in @("All", "Battery")) {
+            $nowOffDt = Get-Date
+            $needBatWmiPoll = ($null -eq $script:LastBatWmiRead) -or ((($nowOffDt - $script:LastBatWmiRead).TotalSeconds) -ge 10)
+            if ($needBatWmiPoll) {
+                $script:LastBatWmiRead = $nowOffDt
+                $script:CachedBatFallback = Get-BatteryFallbackInfo
+            }
+            $bf = $script:CachedBatFallback
+            if ($bf -and $bf.Present) {
+                $snap.HasBattery = $true
+                $snap.BatteryName = $bf.Name
+                $snap.BatteryChargePct = $bf.ChargePct
+                $snap.BatteryState = $bf.StateText
+                $snap.BatteryDesignedMWh = $bf.DesignedMWh
+                $snap.BatteryFullMWh = $bf.FullMWh
+                $snap.BatteryCycles = $bf.CycleCount
+                if ($null -ne $snap.BatteryDesignedMWh -and $null -ne $snap.BatteryFullMWh -and $snap.BatteryDesignedMWh -gt 0) {
+                    $deg = 100.0 - (([double]$snap.BatteryFullMWh / [double]$snap.BatteryDesignedMWh) * 100.0)
+                    $snap.BatteryDegradPct = [math]::Max(0, [math]::Round($deg, 1))
+                }
+            }
+        }
         return $snap
     }
 
@@ -2260,7 +3309,7 @@ function Get-HardwareSensorsSnapshot {
     $visitHw = {
         param($hw)
         $tName = "$($hw.HardwareType)"
-        $needUpdate = ($Scope -eq "All" -and ($tName -ne "Storage" -or $allowStorageSensorPoll)) -or ($Scope -eq "Cpu" -and ($tName -eq "Cpu" -or $tName -eq "Motherboard" -or $tName -eq "SuperIO")) -or ($Scope -eq "Memory" -and $tName -eq "Memory") -or ($Scope -eq "Gpu" -and $tName -like "Gpu*") -or ($Scope -eq "Disk" -and $tName -eq "Storage")
+        $needUpdate = ($Scope -eq "All" -and ($tName -ne "Storage" -or $allowStorageSensorPoll)) -or ($Scope -eq "Cpu" -and ($tName -eq "Cpu" -or $tName -eq "Motherboard" -or $tName -eq "SuperIO")) -or ($Scope -eq "Memory" -and $tName -eq "Memory") -or ($Scope -eq "Gpu" -and $tName -like "Gpu*") -or ($Scope -eq "Disk" -and $tName -eq "Storage") -or ($Scope -eq "Battery" -and $tName -eq "Battery")
         if (-not $needUpdate) { return }
         try { $hw.Update() } catch {}
         foreach ($s in $hw.Sensors) {
@@ -2323,6 +3372,36 @@ function Get-HardwareSensorsSnapshot {
             elseif ($tName -eq "Storage") {
                 if ($sType -eq "Temperature" -and $sName -notmatch "Warning|Critical|Sensor 2|#2") {
                     $script:CachedLhmDiskTemps += "$($hw.Name): $([math]::Round($val, 0))$([char]0x00B0)C"
+                }
+            }
+            elseif ($tName -eq "Battery") {
+                $snap.HasBattery = $true
+                if (-not $snap.BatteryName -and $hw.Name) { $snap.BatteryName = "$($hw.Name)".Trim() }
+                if ($sType -eq "Level" -and $sName -match "Charge Level" -and $null -eq $snap.BatteryChargePct) {
+                    $snap.BatteryChargePct = [math]::Round($val, 1)
+                }
+                elseif ($sType -eq "Level" -and $sName -match "Degradation" -and $null -eq $snap.BatteryDegradPct) {
+                    $snap.BatteryDegradPct = [math]::Round($val, 1)
+                }
+                elseif ($sType -eq "Voltage" -and $val -gt 0 -and $null -eq $snap.BatteryVoltageV) {
+                    $snap.BatteryVoltageV = [math]::Round($val, 3)
+                }
+                elseif ($sType -eq "Current" -and $null -eq $snap.BatteryCurrentA) {
+                    $snap.BatteryCurrentA = [math]::Round($val, 3)
+                    if ($sName -match "Charge") { $snap.BatteryState = "Carregando" }
+                    elseif ($sName -match "Discharge") { $snap.BatteryState = "Na Bateria" }
+                }
+                elseif ($sType -eq "Power" -and $null -eq $snap.BatteryRateW) {
+                    $snap.BatteryRateW = [math]::Round([math]::Abs($val), 2)
+                    if (-not $snap.BatteryState) {
+                        if ($sName -match "Charge Rate" -and $val -gt 0.05) { $snap.BatteryState = "Carregando" }
+                        elseif ($sName -match "Discharge Rate" -and $val -gt 0.05) { $snap.BatteryState = "Na Bateria" }
+                    }
+                }
+                elseif ($sType -eq "Energy") {
+                    if ($sName -match "Designed Capacity") { $snap.BatteryDesignedMWh = [math]::Round($val, 0) }
+                    elseif ($sName -match "Fully-Charged|Full Charged") { $snap.BatteryFullMWh = [math]::Round($val, 0) }
+                    elseif ($sName -match "Remaining Capacity") { $snap.BatteryRemainMWh = [math]::Round($val, 0) }
                 }
             }
 
@@ -2429,6 +3508,31 @@ function Get-HardwareSensorsSnapshot {
             }
         }
     }
+    if ($Scope -in @("All", "Battery")) {
+        $needBatFallback = (-not $snap.HasBattery) -or ($null -eq $snap.BatteryChargePct) -or ($null -eq $snap.BatteryDesignedMWh) -or ($null -eq $snap.BatteryFullMWh) -or ([string]::IsNullOrWhiteSpace($snap.BatteryState))
+        if ($needBatFallback) {
+            $needBatWmiPoll = ($null -eq $script:LastBatWmiRead) -or ((($nowSnapDt - $script:LastBatWmiRead).TotalSeconds) -ge 10)
+            if ($needBatWmiPoll) {
+                $script:LastBatWmiRead = $nowSnapDt
+                $script:CachedBatFallback = Get-BatteryFallbackInfo
+            }
+            $bf = $script:CachedBatFallback
+            if ($bf -and $bf.Present) {
+                $snap.HasBattery = $true
+                if (-not $snap.BatteryName) { $snap.BatteryName = $bf.Name }
+                if ($null -eq $snap.BatteryChargePct) { $snap.BatteryChargePct = $bf.ChargePct }
+                if (-not $snap.BatteryState) { $snap.BatteryState = $bf.StateText }
+                if ($null -eq $snap.BatteryDesignedMWh) { $snap.BatteryDesignedMWh = $bf.DesignedMWh }
+                if ($null -eq $snap.BatteryFullMWh) { $snap.BatteryFullMWh = $bf.FullMWh }
+                if ($null -eq $snap.BatteryCycles) { $snap.BatteryCycles = $bf.CycleCount }
+            }
+        }
+        if ($null -eq $snap.BatteryDegradPct -and $null -ne $snap.BatteryDesignedMWh -and $null -ne $snap.BatteryFullMWh -and $snap.BatteryDesignedMWh -gt 0) {
+            $deg = 100.0 - (([double]$snap.BatteryFullMWh / [double]$snap.BatteryDesignedMWh) * 100.0)
+            $snap.BatteryDegradPct = [math]::Max(0, [math]::Round($deg, 1))
+        }
+    }
+
     return $snap
 }
 
@@ -2559,6 +3663,13 @@ function Show-CliMasterGUI {
     $form.BackColor = $bgMain
     $form.ForeColor = $fgText
     $form.Font = $fontNorm
+
+    # Instancia unica global de ToolTip para toda a janela
+    $script:GuiToolTip = New-Object System.Windows.Forms.ToolTip
+    $script:GuiToolTip.InitialDelay = 250
+    $script:GuiToolTip.AutoPopDelay = 8000
+    $script:GuiToolTip.ReshowDelay = 200
+    $script:GuiToolTip.ShowAlways = $true
 
     $form.Add_HandleCreated({
             if ($isDark) {
@@ -3957,11 +5068,11 @@ finally {
         # Ordena fila: Chipset/Outros primeiro -> Rede/Audio/BT -> Video/GPU -> Firmware/BIOS
         $orderedList = @($selectedList | Sort-Object {
                 switch ($_.Category) {
-                    "Outros"          { 1 }
-                    "Rede"            { 2 }
-                    "Bluetooth"       { 2 }
+                    "Outros" { 1 }
+                    "Rede" { 2 }
+                    "Bluetooth" { 2 }
                     "Firmware / BIOS" { 4 }
-                    default           { if ($_.Category -like "V*deo") { 3 } else { 2 } }
+                    default { if ($_.Category -like "V*deo") { 3 } else { 2 } }
                 }
             }, Title)
 
@@ -4450,10 +5561,10 @@ finally {
         $splashApps3.BackColor = $bgCard
         $splashApps3.TopMost = $true
         $splashApps3.Add_HandleCreated({
-            if ($isDark) {
-                try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($splashApps3.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
-            }
-        })
+                if ($isDark) {
+                    try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($splashApps3.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
+                }
+            })
 
         $lblSp3 = New-Object System.Windows.Forms.Label
         $lblSp3.Text = "Aguarde, carregando listas do reposit$([char]0x00F3)rio..."
@@ -4540,7 +5651,8 @@ finally {
             if ($script:OptimizationProfiles3.Count -gt 0) { $lblSource3.Text = "$($script:OptimizationProfiles3[0].Source) ($($script:OptimizationProfiles3.Count))"; $lblStatus3.Text = "Perfis carregados. Selecione um item na lista ou use as op$([char]0x00E7)$([char]0x00F5)es inferiores." }
             else { $lblProfileDesc3.Text = if ($script:OptimizationProfileLoadError) { $script:OptimizationProfileLoadError } else { "Nenhum arquivo .ps1 encontrado na pasta 'scripts'." }; $lblStatus3.Text = "Nenhum perfil encontrado." }
             $script:ProfilesInitialized3 = $true
-        } catch { $lblStatus3.Text = "Erro ao carregar perfis: $($_.Exception.Message)" } finally { $lblLoadingProfiles3.Visible = $false; $btnRefreshProfiles3.Enabled = $true }
+        }
+        catch { $lblStatus3.Text = "Erro ao carregar perfis: $($_.Exception.Message)" } finally { $lblLoadingProfiles3.Visible = $false; $btnRefreshProfiles3.Enabled = $true }
     }
 
     $txtSearch3.Add_TextChanged({ & $applyFilter3 })
@@ -4638,7 +5750,7 @@ finally {
     $uiTweaks4 = @(Get-InterfaceTweaksCatalog)
     $script:UiRows4 = @()
     $script:CurrentPage4 = 0
-    $pageSize4 = 7
+    $pageSize4 = 15
 
     $updateUiRow4 = {
         param($Row)
@@ -4672,11 +5784,14 @@ finally {
         $start = $script:CurrentPage4 * $pageSize4
         $end = $start + $pageSize4 - 1
 
+        $cols4 = 3; $cardW4 = 282; $cardH4 = 74; $gapX4 = 13; $gapY4 = 8
         for ($idx = 0; $idx -lt $total; $idx++) {
             $r = $script:UiRows4[$idx]
             if ($idx -ge $start -and $idx -le $end) {
                 $slot = $idx - $start
-                $r.Card.Location = New-Object System.Drawing.Point(0, ($slot * 58))
+                $col = $slot % $cols4
+                $row = [int][Math]::Floor($slot / $cols4)
+                $r.Card.Location = New-Object System.Drawing.Point(($col * ($cardW4 + $gapX4)), ($row * ($cardH4 + $gapY4)))
                 $r.Card.Visible = $true
             }
             else {
@@ -4700,33 +5815,31 @@ finally {
     foreach ($tw in $uiTweaks4) {
         $card = New-Object System.Windows.Forms.Panel
         $card.Location = New-Object System.Drawing.Point(0, 0)
-        $card.Size = New-Object System.Drawing.Size(872, 52)
+        $card.Size = New-Object System.Drawing.Size(282, 74)
         $card.BackColor = $bgCard
         $card.Visible = $false
         $pnlList4.Controls.Add($card)
 
         $lblN = New-Object System.Windows.Forms.Label
-        $lblN.Text = $tw.Name
+        $lblN.Text = if ($tw.ShortName) { $tw.ShortName } else { $tw.Name }
         $lblN.Font = $fontSec; $lblN.ForeColor = $fgText
-        $lblN.Location = New-Object System.Drawing.Point(14, 7); $lblN.Size = New-Object System.Drawing.Size(540, 20)
+        $lblN.Location = New-Object System.Drawing.Point(12, 10); $lblN.Size = New-Object System.Drawing.Size(258, 20)
         $card.Controls.Add($lblN)
-
-        $lblD = New-Object System.Windows.Forms.Label
-        $lblD.Text = $tw.Description
-        $lblD.ForeColor = $fgMuted
-        $lblD.Location = New-Object System.Drawing.Point(14, 27); $lblD.Size = New-Object System.Drawing.Size(540, 18)
-        $card.Controls.Add($lblD)
 
         $lblB = New-Object System.Windows.Forms.Label
         $lblB.Font = $fontSec
-        $lblB.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-        $lblB.Location = New-Object System.Drawing.Point(564, 15); $lblB.Size = New-Object System.Drawing.Size(140, 22)
+        $lblB.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+        $lblB.Location = New-Object System.Drawing.Point(12, 40); $lblB.Size = New-Object System.Drawing.Size(130, 22)
         $card.Controls.Add($lblB)
 
         $btnA = New-Object System.Windows.Forms.Button
         $btnA.Font = $fontSec; $btnA.FlatStyle = "Flat"
-        $btnA.Location = New-Object System.Drawing.Point(716, 10); $btnA.Size = New-Object System.Drawing.Size(142, 32)
+        $btnA.Location = New-Object System.Drawing.Point(148, 36); $btnA.Size = New-Object System.Drawing.Size(122, 28)
         $card.Controls.Add($btnA)
+
+        $script:GuiToolTip.SetToolTip($card, $tw.Description)
+        $script:GuiToolTip.SetToolTip($lblN, $tw.Description)
+        $script:GuiToolTip.SetToolTip($btnA, $tw.Description)
 
         $rowObj = [PSCustomObject]@{
             Card     = $card
@@ -4779,17 +5892,18 @@ finally {
     & $refreshAllUi4
 
     # ==========================================================================
-    # ABA 4: SISTEMA (8 CARDS PAGINADOS - WIN 10 / WIN 11)
+    # ABA 4: SISTEMA (LAYOUT HIBRIDO 2x5 + 2 COLUNAS - WIN 10 / WIN 11)
     # ==========================================================================
+    $fontStatus5 = New-Object System.Drawing.Font("Segoe UI", 8.5, [System.Drawing.FontStyle]::Regular)
     $pnlCardsArea5 = New-Object System.Windows.Forms.Panel
     $pnlCardsArea5.Location = New-Object System.Drawing.Point(0, 0)
     $pnlCardsArea5.Size = New-Object System.Drawing.Size(872, 474)
     $pnlCardsArea5.BackColor = $bgMain
     $tabPanel5.Controls.Add($pnlCardsArea5)
 
-    # Card 1: Atalhos Rapidos de Manutencao
+    # Card 1: Atalhos Rapidos de Manutencao (2x5 = 10 botoes)
     $pnlShortcuts5 = New-Object System.Windows.Forms.Panel
-    $pnlShortcuts5.Size = New-Object System.Drawing.Size(872, 112)
+    $pnlShortcuts5.Size = New-Object System.Drawing.Size(872, 108)
     $pnlShortcuts5.BackColor = $bgCard
     $pnlCardsArea5.Controls.Add($pnlShortcuts5)
 
@@ -4809,314 +5923,335 @@ finally {
     $btnShortSvc5 = New-Object System.Windows.Forms.Button
     $btnShortSvc5.Text = "Servi$([char]0x00E7)os"; $btnShortSvc5.BackColor = $bgInput; $btnShortSvc5.ForeColor = $fgText
     $btnShortSvc5.Font = $fontSec; $btnShortSvc5.FlatStyle = "Flat"; $btnShortSvc5.FlatAppearance.BorderColor = $borderCol
-    $btnShortSvc5.Location = New-Object System.Drawing.Point(14, 42); $btnShortSvc5.Size = New-Object System.Drawing.Size(162, 38)
+    $btnShortSvc5.Location = New-Object System.Drawing.Point(14, 36); $btnShortSvc5.Size = New-Object System.Drawing.Size(164, 28)
     $pnlShortcuts5.Controls.Add($btnShortSvc5)
 
     $btnShortCtrl5 = New-Object System.Windows.Forms.Button
     $btnShortCtrl5.Text = "Painel de Controle"; $btnShortCtrl5.BackColor = $bgInput; $btnShortCtrl5.ForeColor = $fgText
     $btnShortCtrl5.Font = $fontSec; $btnShortCtrl5.FlatStyle = "Flat"; $btnShortCtrl5.FlatAppearance.BorderColor = $borderCol
-    $btnShortCtrl5.Location = New-Object System.Drawing.Point(184, 42); $btnShortCtrl5.Size = New-Object System.Drawing.Size(162, 38)
+    $btnShortCtrl5.Location = New-Object System.Drawing.Point(185, 36); $btnShortCtrl5.Size = New-Object System.Drawing.Size(164, 28)
     $pnlShortcuts5.Controls.Add($btnShortCtrl5)
 
     $btnShortDev5 = New-Object System.Windows.Forms.Button
     $btnShortDev5.Text = "Dispositivos"; $btnShortDev5.BackColor = $bgInput; $btnShortDev5.ForeColor = $fgText
     $btnShortDev5.Font = $fontSec; $btnShortDev5.FlatStyle = "Flat"; $btnShortDev5.FlatAppearance.BorderColor = $borderCol
-    $btnShortDev5.Location = New-Object System.Drawing.Point(354, 42); $btnShortDev5.Size = New-Object System.Drawing.Size(162, 38)
+    $btnShortDev5.Location = New-Object System.Drawing.Point(356, 36); $btnShortDev5.Size = New-Object System.Drawing.Size(164, 28)
     $pnlShortcuts5.Controls.Add($btnShortDev5)
 
     $btnShortTemp5 = New-Object System.Windows.Forms.Button
     $btnShortTemp5.Text = "Pasta Temp"; $btnShortTemp5.BackColor = $bgInput; $btnShortTemp5.ForeColor = $fgText
     $btnShortTemp5.Font = $fontSec; $btnShortTemp5.FlatStyle = "Flat"; $btnShortTemp5.FlatAppearance.BorderColor = $borderCol
-    $btnShortTemp5.Location = New-Object System.Drawing.Point(524, 42); $btnShortTemp5.Size = New-Object System.Drawing.Size(162, 38)
+    $btnShortTemp5.Location = New-Object System.Drawing.Point(527, 36); $btnShortTemp5.Size = New-Object System.Drawing.Size(164, 28)
     $pnlShortcuts5.Controls.Add($btnShortTemp5)
 
     $btnShortReg5 = New-Object System.Windows.Forms.Button
     $btnShortReg5.Text = "Editor de Registro"; $btnShortReg5.BackColor = $bgInput; $btnShortReg5.ForeColor = $fgText
     $btnShortReg5.Font = $fontSec; $btnShortReg5.FlatStyle = "Flat"; $btnShortReg5.FlatAppearance.BorderColor = $borderCol
-    $btnShortReg5.Location = New-Object System.Drawing.Point(694, 42); $btnShortReg5.Size = New-Object System.Drawing.Size(164, 38)
+    $btnShortReg5.Location = New-Object System.Drawing.Point(698, 36); $btnShortReg5.Size = New-Object System.Drawing.Size(164, 28)
     $pnlShortcuts5.Controls.Add($btnShortReg5)
 
-    $lblShortHint5 = New-Object System.Windows.Forms.Label
-    $lblShortHint5.Text = "Abre diretamente Servi$([char]0x00E7)os, Painel de Controle Cl$([char]0x00E1)ssico, Gerenciador de Dispositivos, %TEMP% ou Regedit."
-    $lblShortHint5.ForeColor = $fgMuted
-    $lblShortHint5.Location = New-Object System.Drawing.Point(14, 86); $lblShortHint5.Size = New-Object System.Drawing.Size(844, 18)
-    $pnlShortcuts5.Controls.Add($lblShortHint5)
+    $btnShortProt5 = New-Object System.Windows.Forms.Button
+    $btnShortProt5.Text = "Prote$([char]0x00E7)$([char]0x00E3)o Sist."; $btnShortProt5.BackColor = $bgInput; $btnShortProt5.ForeColor = $fgText
+    $btnShortProt5.Font = $fontSec; $btnShortProt5.FlatStyle = "Flat"; $btnShortProt5.FlatAppearance.BorderColor = $borderCol
+    $btnShortProt5.Location = New-Object System.Drawing.Point(14, 70); $btnShortProt5.Size = New-Object System.Drawing.Size(164, 28)
+    $pnlShortcuts5.Controls.Add($btnShortProt5)
+
+    $btnShortDisk5 = New-Object System.Windows.Forms.Button
+    $btnShortDisk5.Text = "Gerenc. de Disco"; $btnShortDisk5.BackColor = $bgInput; $btnShortDisk5.ForeColor = $fgText
+    $btnShortDisk5.Font = $fontSec; $btnShortDisk5.FlatStyle = "Flat"; $btnShortDisk5.FlatAppearance.BorderColor = $borderCol
+    $btnShortDisk5.Location = New-Object System.Drawing.Point(185, 70); $btnShortDisk5.Size = New-Object System.Drawing.Size(164, 28)
+    $pnlShortcuts5.Controls.Add($btnShortDisk5)
+
+    $btnShortTask5 = New-Object System.Windows.Forms.Button
+    $btnShortTask5.Text = "Agendador Tarefas"; $btnShortTask5.BackColor = $bgInput; $btnShortTask5.ForeColor = $fgText
+    $btnShortTask5.Font = $fontSec; $btnShortTask5.FlatStyle = "Flat"; $btnShortTask5.FlatAppearance.BorderColor = $borderCol
+    $btnShortTask5.Location = New-Object System.Drawing.Point(356, 70); $btnShortTask5.Size = New-Object System.Drawing.Size(164, 28)
+    $pnlShortcuts5.Controls.Add($btnShortTask5)
+
+    $btnShortMsCfg5 = New-Object System.Windows.Forms.Button
+    $btnShortMsCfg5.Text = "Config. do Sistema"; $btnShortMsCfg5.BackColor = $bgInput; $btnShortMsCfg5.ForeColor = $fgText
+    $btnShortMsCfg5.Font = $fontSec; $btnShortMsCfg5.FlatStyle = "Flat"; $btnShortMsCfg5.FlatAppearance.BorderColor = $borderCol
+    $btnShortMsCfg5.Location = New-Object System.Drawing.Point(527, 70); $btnShortMsCfg5.Size = New-Object System.Drawing.Size(164, 28)
+    $pnlShortcuts5.Controls.Add($btnShortMsCfg5)
+
+    $btnShortNet5 = New-Object System.Windows.Forms.Button
+    $btnShortNet5.Text = "Conex$([char]0x00F5)es de Rede"; $btnShortNet5.BackColor = $bgInput; $btnShortNet5.ForeColor = $fgText
+    $btnShortNet5.Font = $fontSec; $btnShortNet5.FlatStyle = "Flat"; $btnShortNet5.FlatAppearance.BorderColor = $borderCol
+    $btnShortNet5.Location = New-Object System.Drawing.Point(698, 70); $btnShortNet5.Size = New-Object System.Drawing.Size(164, 28)
+    $pnlShortcuts5.Controls.Add($btnShortNet5)
 
     # Card 7: Plano de Energia
     $pnlPower5 = New-Object System.Windows.Forms.Panel
-    $pnlPower5.Size = New-Object System.Drawing.Size(872, 112)
+    $pnlPower5.Size = New-Object System.Drawing.Size(430, 84)
     $pnlPower5.BackColor = $bgCard
     $pnlCardsArea5.Controls.Add($pnlPower5)
 
     $lblPowerTitle5 = New-Object System.Windows.Forms.Label
-    $lblPowerTitle5.Text = "1. Plano de Energia do Windows"
+    $lblPowerTitle5.Text = "3. Plano de Energia"
     $lblPowerTitle5.Font = $fontSec; $lblPowerTitle5.ForeColor = $fgText
-    $lblPowerTitle5.Location = New-Object System.Drawing.Point(14, 10); $lblPowerTitle5.AutoSize = $true
+    $lblPowerTitle5.Location = New-Object System.Drawing.Point(12, 6); $lblPowerTitle5.Size = New-Object System.Drawing.Size(406, 20)
     $pnlPower5.Controls.Add($lblPowerTitle5)
 
     $lblPowerState5 = New-Object System.Windows.Forms.Label
     $lblPowerState5.Text = "Atual: Detectando..."
-    $lblPowerState5.Font = $fontSec; $lblPowerState5.ForeColor = $accentOk
-    $lblPowerState5.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-    $lblPowerState5.Location = New-Object System.Drawing.Point(400, 10); $lblPowerState5.Size = New-Object System.Drawing.Size(458, 20)
+    $lblPowerState5.Font = $fontStatus5; $lblPowerState5.ForeColor = $accentOk
+    $lblPowerState5.Location = New-Object System.Drawing.Point(12, 27); $lblPowerState5.Size = New-Object System.Drawing.Size(406, 19)
     $pnlPower5.Controls.Add($lblPowerState5)
+    $lblPowerState5.BringToFront()
 
     $btnPowBal5 = New-Object System.Windows.Forms.Button
-    $btnPowBal5.Text = "Equilibrado (Balanced)"; $btnPowBal5.Font = $fontSec; $btnPowBal5.FlatStyle = "Flat"
-    $btnPowBal5.Location = New-Object System.Drawing.Point(14, 42); $btnPowBal5.Size = New-Object System.Drawing.Size(272, 38)
+    $btnPowBal5.Text = "Equilibrado"; $btnPowBal5.Font = $fontSec; $btnPowBal5.FlatStyle = "Flat"
+    $btnPowBal5.Location = New-Object System.Drawing.Point(12, 49); $btnPowBal5.Size = New-Object System.Drawing.Size(131, 27)
     $pnlPower5.Controls.Add($btnPowBal5)
 
     $btnPowHigh5 = New-Object System.Windows.Forms.Button
-    $btnPowHigh5.Text = "Alto Desempenho"; $btnPowHigh5.Font = $fontSec; $btnPowHigh5.FlatStyle = "Flat"
-    $btnPowHigh5.Location = New-Object System.Drawing.Point(300, 42); $btnPowHigh5.Size = New-Object System.Drawing.Size(272, 38)
+    $btnPowHigh5.Text = "Alto Desemp."; $btnPowHigh5.Font = $fontSec; $btnPowHigh5.FlatStyle = "Flat"
+    $btnPowHigh5.Location = New-Object System.Drawing.Point(149, 49); $btnPowHigh5.Size = New-Object System.Drawing.Size(131, 27)
     $pnlPower5.Controls.Add($btnPowHigh5)
 
     $btnPowUlt5 = New-Object System.Windows.Forms.Button
-    $btnPowUlt5.Text = "Desempenho M$([char]0x00E1)ximo (Ultimate)"; $btnPowUlt5.Font = $fontSec; $btnPowUlt5.FlatStyle = "Flat"
-    $btnPowUlt5.Location = New-Object System.Drawing.Point(586, 42); $btnPowUlt5.Size = New-Object System.Drawing.Size(272, 38)
+    $btnPowUlt5.Text = "Desemp. M$([char]0x00E1)x."; $btnPowUlt5.Font = $fontSec; $btnPowUlt5.FlatStyle = "Flat"
+    $btnPowUlt5.Location = New-Object System.Drawing.Point(286, 49); $btnPowUlt5.Size = New-Object System.Drawing.Size(132, 27)
     $pnlPower5.Controls.Add($btnPowUlt5)
-
-    $lblPowHint5 = New-Object System.Windows.Forms.Label
-    $lblPowHint5.Text = "Cria ou ativa o plano diretamente no powercfg (compat$([char]0x00ED)vel com Windows 10 e Windows 11)."
-    $lblPowHint5.ForeColor = $fgMuted
-    $lblPowHint5.Location = New-Object System.Drawing.Point(14, 86); $lblPowHint5.Size = New-Object System.Drawing.Size(844, 18)
-    $pnlPower5.Controls.Add($lblPowHint5)
 
     # Card 2: Windows Update
     $pnlUpd5 = New-Object System.Windows.Forms.Panel
-    $pnlUpd5.Size = New-Object System.Drawing.Size(872, 112)
+    $pnlUpd5.Size = New-Object System.Drawing.Size(430, 84)
     $pnlUpd5.BackColor = $bgCard
     $pnlCardsArea5.Controls.Add($pnlUpd5)
 
     $lblUpdTitle5 = New-Object System.Windows.Forms.Label
     $lblUpdTitle5.Text = "2. Pol$([char]0x00ED)tica do Windows Update"
     $lblUpdTitle5.Font = $fontSec; $lblUpdTitle5.ForeColor = $fgText
-    $lblUpdTitle5.Location = New-Object System.Drawing.Point(14, 10); $lblUpdTitle5.AutoSize = $true
+    $lblUpdTitle5.Location = New-Object System.Drawing.Point(12, 6); $lblUpdTitle5.Size = New-Object System.Drawing.Size(406, 20)
     $pnlUpd5.Controls.Add($lblUpdTitle5)
 
     $lblUpdState5 = New-Object System.Windows.Forms.Label
     $lblUpdState5.Text = "Status: Detectando..."
-    $lblUpdState5.Font = $fontSec; $lblUpdState5.ForeColor = $accentOk
-    $lblUpdState5.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-    $lblUpdState5.Location = New-Object System.Drawing.Point(340, 10); $lblUpdState5.Size = New-Object System.Drawing.Size(518, 20)
+    $lblUpdState5.Font = $fontStatus5; $lblUpdState5.ForeColor = $accentOk
+    $lblUpdState5.Location = New-Object System.Drawing.Point(12, 27); $lblUpdState5.Size = New-Object System.Drawing.Size(406, 19)
     $pnlUpd5.Controls.Add($lblUpdState5)
+    $lblUpdState5.BringToFront()
 
     $btnUpdDef5 = New-Object System.Windows.Forms.Button
-    $btnUpdDef5.Text = "Padr$([char]0x00E3)o do Windows (Ativo)"; $btnUpdDef5.Font = $fontSec; $btnUpdDef5.FlatStyle = "Flat"
-    $btnUpdDef5.Location = New-Object System.Drawing.Point(14, 42); $btnUpdDef5.Size = New-Object System.Drawing.Size(272, 38)
+    $btnUpdDef5.Text = "Padr$([char]0x00E3)o (Ativo)"; $btnUpdDef5.Font = $fontSec; $btnUpdDef5.FlatStyle = "Flat"
+    $btnUpdDef5.Location = New-Object System.Drawing.Point(12, 49); $btnUpdDef5.Size = New-Object System.Drawing.Size(131, 27)
     $pnlUpd5.Controls.Add($btnUpdDef5)
 
     $btnUpdPause5 = New-Object System.Windows.Forms.Button
-    $btnUpdPause5.Text = "Pausar por 20 Anos (2046)"; $btnUpdPause5.Font = $fontSec; $btnUpdPause5.FlatStyle = "Flat"
-    $btnUpdPause5.Location = New-Object System.Drawing.Point(300, 42); $btnUpdPause5.Size = New-Object System.Drawing.Size(272, 38)
+    $btnUpdPause5.Text = "Pausar 20a"; $btnUpdPause5.Font = $fontSec; $btnUpdPause5.FlatStyle = "Flat"
+    $btnUpdPause5.Location = New-Object System.Drawing.Point(149, 49); $btnUpdPause5.Size = New-Object System.Drawing.Size(131, 27)
     $pnlUpd5.Controls.Add($btnUpdPause5)
 
     $btnUpdOpen5 = New-Object System.Windows.Forms.Button
-    $btnUpdOpen5.Text = "Abrir Windows Update"; $btnUpdOpen5.BackColor = $bgInput; $btnUpdOpen5.ForeColor = $fgText
+    $btnUpdOpen5.Text = "Abrir Update"; $btnUpdOpen5.BackColor = $bgInput; $btnUpdOpen5.ForeColor = $fgText
     $btnUpdOpen5.Font = $fontSec; $btnUpdOpen5.FlatStyle = "Flat"; $btnUpdOpen5.FlatAppearance.BorderColor = $borderCol
-    $btnUpdOpen5.Location = New-Object System.Drawing.Point(586, 42); $btnUpdOpen5.Size = New-Object System.Drawing.Size(272, 38)
+    $btnUpdOpen5.Location = New-Object System.Drawing.Point(286, 49); $btnUpdOpen5.Size = New-Object System.Drawing.Size(132, 27)
     $pnlUpd5.Controls.Add($btnUpdOpen5)
-
-    $lblUpdHint5 = New-Object System.Windows.Forms.Label
-    $lblUpdHint5.Text = "A pausa oficial de 20 anos suspende atualiza$([char]0x00E7)$([char]0x00F5)es sem que o sistema religue o servi$([char]0x00E7)o sozinho."
-    $lblUpdHint5.ForeColor = $fgMuted
-    $lblUpdHint5.Location = New-Object System.Drawing.Point(14, 86); $lblUpdHint5.Size = New-Object System.Drawing.Size(844, 18)
-    $pnlUpd5.Controls.Add($lblUpdHint5)
 
     # Card 3: Windows Defender
     $pnlDef5 = New-Object System.Windows.Forms.Panel
-    $pnlDef5.Size = New-Object System.Drawing.Size(872, 112)
+    $pnlDef5.Size = New-Object System.Drawing.Size(430, 84)
     $pnlDef5.BackColor = $bgCard
     $pnlCardsArea5.Controls.Add($pnlDef5)
 
     $lblDefTitle5 = New-Object System.Windows.Forms.Label
-    $lblDefTitle5.Text = "3. Windows Defender (Diagn$([char]0x00F3)stico Real e Atalhos)"
+    $lblDefTitle5.Text = "4. Windows Defender"
     $lblDefTitle5.Font = $fontSec; $lblDefTitle5.ForeColor = $fgText
-    $lblDefTitle5.Location = New-Object System.Drawing.Point(14, 10); $lblDefTitle5.AutoSize = $true
+    $lblDefTitle5.Location = New-Object System.Drawing.Point(12, 6); $lblDefTitle5.Size = New-Object System.Drawing.Size(406, 20)
     $pnlDef5.Controls.Add($lblDefTitle5)
 
     $lblDefState5 = New-Object System.Windows.Forms.Label
     $lblDefState5.Text = "Status: Detectando..."
-    $lblDefState5.Font = $fontSec; $lblDefState5.ForeColor = $accentOk
-    $lblDefState5.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-    $lblDefState5.Location = New-Object System.Drawing.Point(340, 10); $lblDefState5.Size = New-Object System.Drawing.Size(518, 20)
+    $lblDefState5.Font = $fontStatus5; $lblDefState5.ForeColor = $accentOk
+    $lblDefState5.Location = New-Object System.Drawing.Point(12, 27); $lblDefState5.Size = New-Object System.Drawing.Size(406, 19)
     $pnlDef5.Controls.Add($lblDefState5)
+    $lblDefState5.BringToFront()
 
     $btnDefOpen5 = New-Object System.Windows.Forms.Button
-    $btnDefOpen5.Text = "Abrir Prote$([char]0x00E7)$([char]0x00E3)o contra V$([char]0x00ED)rus"; $btnDefOpen5.BackColor = $accent; $btnDefOpen5.ForeColor = [System.Drawing.Color]::White
+    $btnDefOpen5.Text = "Abrir Defender"; $btnDefOpen5.BackColor = $accent; $btnDefOpen5.ForeColor = [System.Drawing.Color]::White
     $btnDefOpen5.Font = $fontSec; $btnDefOpen5.FlatStyle = "Flat"; $btnDefOpen5.FlatAppearance.BorderSize = 0
-    $btnDefOpen5.Location = New-Object System.Drawing.Point(14, 42); $btnDefOpen5.Size = New-Object System.Drawing.Size(415, 38)
+    $btnDefOpen5.Location = New-Object System.Drawing.Point(12, 49); $btnDefOpen5.Size = New-Object System.Drawing.Size(200, 27)
     $pnlDef5.Controls.Add($btnDefOpen5)
 
     $btnDefCpu5 = New-Object System.Windows.Forms.Button
-    $btnDefCpu5.Text = "Limitar CPU Scan (25%)"; $btnDefCpu5.BackColor = $bgInput; $btnDefCpu5.ForeColor = $fgText
+    $btnDefCpu5.Text = "CPU Scan (25%)"; $btnDefCpu5.BackColor = $bgInput; $btnDefCpu5.ForeColor = $fgText
     $btnDefCpu5.Font = $fontSec; $btnDefCpu5.FlatStyle = "Flat"; $btnDefCpu5.FlatAppearance.BorderColor = $borderCol
-    $btnDefCpu5.Location = New-Object System.Drawing.Point(443, 42); $btnDefCpu5.Size = New-Object System.Drawing.Size(415, 38)
+    $btnDefCpu5.Location = New-Object System.Drawing.Point(218, 49); $btnDefCpu5.Size = New-Object System.Drawing.Size(200, 27)
     $pnlDef5.Controls.Add($btnDefCpu5)
-
-    $lblDefHint5 = New-Object System.Windows.Forms.Label
-    $lblDefHint5.Text = "Use 'Abrir Prote$([char]0x00E7)$([char]0x00E3)o contra V$([char]0x00ED)rus' para alternar a Prote$([char]0x00E7)$([char]0x00E3)o em Tempo Real ou Tamper Protection direto no Windows."
-    $lblDefHint5.ForeColor = $fgMuted
-    $lblDefHint5.Location = New-Object System.Drawing.Point(14, 86); $lblDefHint5.Size = New-Object System.Drawing.Size(844, 18)
-    $pnlDef5.Controls.Add($lblDefHint5)
 
     # Card 4: Hibernacao, Inicializacao Rapida e Ponto de Restauracao
     $pnlExtra5 = New-Object System.Windows.Forms.Panel
-    $pnlExtra5.Size = New-Object System.Drawing.Size(872, 112)
+    $pnlExtra5.Size = New-Object System.Drawing.Size(430, 84)
     $pnlExtra5.BackColor = $bgCard
     $pnlCardsArea5.Controls.Add($pnlExtra5)
 
     $lblExtraTitle5 = New-Object System.Windows.Forms.Label
-    $lblExtraTitle5.Text = "4. Hiberna$([char]0x00E7)$([char]0x00E3)o, Inicializa$([char]0x00E7)$([char]0x00E3)o R$([char]0x00E1)pida e Restaura$([char]0x00E7)$([char]0x00E3)o"
+    $lblExtraTitle5.Text = "5. Hiberna$([char]0x00E7)$([char]0x00E3)o e Boot"
     $lblExtraTitle5.Font = $fontSec; $lblExtraTitle5.ForeColor = $fgText
-    $lblExtraTitle5.Location = New-Object System.Drawing.Point(14, 10); $lblExtraTitle5.AutoSize = $true
+    $lblExtraTitle5.Location = New-Object System.Drawing.Point(12, 6); $lblExtraTitle5.Size = New-Object System.Drawing.Size(406, 20)
     $pnlExtra5.Controls.Add($lblExtraTitle5)
 
     $lblExtraState5 = New-Object System.Windows.Forms.Label
     $lblExtraState5.Text = "Hiberna$([char]0x00E7)$([char]0x00E3)o: - | Inic. R$([char]0x00E1)pida: -"
-    $lblExtraState5.Font = $fontSec; $lblExtraState5.ForeColor = $accentOk
-    $lblExtraState5.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-    $lblExtraState5.Location = New-Object System.Drawing.Point(400, 10); $lblExtraState5.Size = New-Object System.Drawing.Size(458, 20)
+    $lblExtraState5.Font = $fontStatus5; $lblExtraState5.ForeColor = $accentOk
+    $lblExtraState5.Location = New-Object System.Drawing.Point(12, 27); $lblExtraState5.Size = New-Object System.Drawing.Size(406, 19)
     $pnlExtra5.Controls.Add($lblExtraState5)
+    $lblExtraState5.BringToFront()
 
     $btnHib5 = New-Object System.Windows.Forms.Button
-    $btnHib5.Text = "Alternar Hiberna$([char]0x00E7)$([char]0x00E3)o"; $btnHib5.BackColor = $bgInput; $btnHib5.ForeColor = $fgText
+    $btnHib5.Text = "Alternar Hibern."; $btnHib5.BackColor = $bgInput; $btnHib5.ForeColor = $fgText
     $btnHib5.Font = $fontSec; $btnHib5.FlatStyle = "Flat"; $btnHib5.FlatAppearance.BorderColor = $borderCol
-    $btnHib5.Location = New-Object System.Drawing.Point(14, 42); $btnHib5.Size = New-Object System.Drawing.Size(272, 38)
+    $btnHib5.Location = New-Object System.Drawing.Point(12, 49); $btnHib5.Size = New-Object System.Drawing.Size(131, 27)
     $pnlExtra5.Controls.Add($btnHib5)
 
     $btnFastBoot5 = New-Object System.Windows.Forms.Button
-    $btnFastBoot5.Text = "Alternar Inic. R$([char]0x00E1)pida"; $btnFastBoot5.BackColor = $bgInput; $btnFastBoot5.ForeColor = $fgText
+    $btnFastBoot5.Text = "Inic. R$([char]0x00E1)pida"; $btnFastBoot5.BackColor = $bgInput; $btnFastBoot5.ForeColor = $fgText
     $btnFastBoot5.Font = $fontSec; $btnFastBoot5.FlatStyle = "Flat"; $btnFastBoot5.FlatAppearance.BorderColor = $borderCol
-    $btnFastBoot5.Location = New-Object System.Drawing.Point(300, 42); $btnFastBoot5.Size = New-Object System.Drawing.Size(272, 38)
+    $btnFastBoot5.Location = New-Object System.Drawing.Point(149, 49); $btnFastBoot5.Size = New-Object System.Drawing.Size(131, 27)
     $pnlExtra5.Controls.Add($btnFastBoot5)
 
     $btnRestorePt5 = New-Object System.Windows.Forms.Button
-    $btnRestorePt5.Text = "Criar Ponto de Restaura$([char]0x00E7)$([char]0x00E3)o"; $btnRestorePt5.BackColor = $bgInput; $btnRestorePt5.ForeColor = $fgText
+    $btnRestorePt5.Text = "Ponto Restaur."; $btnRestorePt5.BackColor = $bgInput; $btnRestorePt5.ForeColor = $fgText
     $btnRestorePt5.Font = $fontSec; $btnRestorePt5.FlatStyle = "Flat"; $btnRestorePt5.FlatAppearance.BorderColor = $borderCol
-    $btnRestorePt5.Location = New-Object System.Drawing.Point(586, 42); $btnRestorePt5.Size = New-Object System.Drawing.Size(272, 38)
+    $btnRestorePt5.Location = New-Object System.Drawing.Point(286, 49); $btnRestorePt5.Size = New-Object System.Drawing.Size(132, 27)
     $pnlExtra5.Controls.Add($btnRestorePt5)
 
-    $lblExtraHint5 = New-Object System.Windows.Forms.Label
-    $lblExtraHint5.Text = "Cria pontos de restaura$([char]0x00E7)$([char]0x00E3)o sem a trava de 24h do Windows e gerencia o arquivo hiberfil.sys."
-    $lblExtraHint5.ForeColor = $fgMuted
-    $lblExtraHint5.Location = New-Object System.Drawing.Point(14, 86); $lblExtraHint5.Size = New-Object System.Drawing.Size(844, 18)
-    $pnlExtra5.Controls.Add($lblExtraHint5)
-
-    # Card 5 (Pagina 2): Controle de Conta de Usuario (UAC)
+    # Card 5: Controle de Conta de Usuario (UAC)
     $pnlUac5 = New-Object System.Windows.Forms.Panel
-    $pnlUac5.Size = New-Object System.Drawing.Size(872, 112)
+    $pnlUac5.Size = New-Object System.Drawing.Size(430, 84)
     $pnlUac5.BackColor = $bgCard
     $pnlCardsArea5.Controls.Add($pnlUac5)
 
     $lblUacTitle5 = New-Object System.Windows.Forms.Label
-    $lblUacTitle5.Text = "5. Controle de Conta de Usu$([char]0x00E1)rio (UAC)"
+    $lblUacTitle5.Text = "6. Controle de Conta (UAC)"
     $lblUacTitle5.Font = $fontSec; $lblUacTitle5.ForeColor = $fgText
-    $lblUacTitle5.Location = New-Object System.Drawing.Point(14, 10); $lblUacTitle5.AutoSize = $true
+    $lblUacTitle5.Location = New-Object System.Drawing.Point(12, 6); $lblUacTitle5.Size = New-Object System.Drawing.Size(406, 20)
     $pnlUac5.Controls.Add($lblUacTitle5)
 
     $lblUacState5 = New-Object System.Windows.Forms.Label
     $lblUacState5.Text = "Status: Detectando..."
-    $lblUacState5.Font = $fontSec; $lblUacState5.ForeColor = $accentOk
-    $lblUacState5.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-    $lblUacState5.Location = New-Object System.Drawing.Point(400, 10); $lblUacState5.Size = New-Object System.Drawing.Size(458, 20)
+    $lblUacState5.Font = $fontStatus5; $lblUacState5.ForeColor = $accentOk
+    $lblUacState5.Location = New-Object System.Drawing.Point(12, 27); $lblUacState5.Size = New-Object System.Drawing.Size(406, 19)
     $pnlUac5.Controls.Add($lblUacState5)
+    $lblUacState5.BringToFront()
 
     $btnUacOn5 = New-Object System.Windows.Forms.Button
-    $btnUacOn5.Text = "Ativar (Padr$([char]0x00E3)o Recomendado)"; $btnUacOn5.Font = $fontSec; $btnUacOn5.FlatStyle = "Flat"
-    $btnUacOn5.Location = New-Object System.Drawing.Point(14, 42); $btnUacOn5.Size = New-Object System.Drawing.Size(415, 38)
+    $btnUacOn5.Text = "Ativar (Padr$([char]0x00E3)o)"; $btnUacOn5.Font = $fontSec; $btnUacOn5.FlatStyle = "Flat"
+    $btnUacOn5.Location = New-Object System.Drawing.Point(12, 49); $btnUacOn5.Size = New-Object System.Drawing.Size(200, 27)
     $pnlUac5.Controls.Add($btnUacOn5)
 
     $btnUacOff5 = New-Object System.Windows.Forms.Button
-    $btnUacOff5.Text = "Silenciar Avisos (P$([char]0x00F3)s-Formata$([char]0x00E7)$([char]0x00E3)o)"; $btnUacOff5.Font = $fontSec; $btnUacOff5.FlatStyle = "Flat"
-    $btnUacOff5.Location = New-Object System.Drawing.Point(443, 42); $btnUacOff5.Size = New-Object System.Drawing.Size(415, 38)
+    $btnUacOff5.Text = "Silenciar Avisos"; $btnUacOff5.Font = $fontSec; $btnUacOff5.FlatStyle = "Flat"
+    $btnUacOff5.Location = New-Object System.Drawing.Point(218, 49); $btnUacOff5.Size = New-Object System.Drawing.Size(200, 27)
     $pnlUac5.Controls.Add($btnUacOff5)
 
-    $lblUacHint5 = New-Object System.Windows.Forms.Label
-    $lblUacHint5.Text = "Silencie os prompts durante instala$([char]0x00E7)$([char]0x00F5)es em bancada e reative o padr$([char]0x00E3)o antes de entregar ao cliente."
-    $lblUacHint5.ForeColor = $fgMuted
-    $lblUacHint5.Location = New-Object System.Drawing.Point(14, 86); $lblUacHint5.Size = New-Object System.Drawing.Size(844, 18)
-    $pnlUac5.Controls.Add($lblUacHint5)
-
-    # Card 6 (Pagina 2): Manutencao e Reparo Rapido do Windows
+    # Card 6: Manutencao e Reparo Rapido do Windows
     $pnlRep5 = New-Object System.Windows.Forms.Panel
-    $pnlRep5.Size = New-Object System.Drawing.Size(872, 112)
+    $pnlRep5.Size = New-Object System.Drawing.Size(430, 84)
     $pnlRep5.BackColor = $bgCard
     $pnlCardsArea5.Controls.Add($pnlRep5)
 
     $lblRepTitle5 = New-Object System.Windows.Forms.Label
-    $lblRepTitle5.Text = "6. Manuten$([char]0x00E7)$([char]0x00E3)o e Reparo R$([char]0x00E1)pido do Windows"
+    $lblRepTitle5.Text = "7. Manuten$([char]0x00E7)$([char]0x00E3)o e Reparo"
     $lblRepTitle5.Font = $fontSec; $lblRepTitle5.ForeColor = $fgText
-    $lblRepTitle5.Location = New-Object System.Drawing.Point(14, 10); $lblRepTitle5.AutoSize = $true
+    $lblRepTitle5.Location = New-Object System.Drawing.Point(12, 6); $lblRepTitle5.Size = New-Object System.Drawing.Size(406, 20)
     $pnlRep5.Controls.Add($lblRepTitle5)
 
     $lblRepState5 = New-Object System.Windows.Forms.Label
     $lblRepState5.Text = "Ferramentas Nativas"
-    $lblRepState5.Font = $fontSec; $lblRepState5.ForeColor = $fgMuted
-    $lblRepState5.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-    $lblRepState5.Location = New-Object System.Drawing.Point(400, 10); $lblRepState5.Size = New-Object System.Drawing.Size(458, 20)
+    $lblRepState5.Font = $fontStatus5; $lblRepState5.ForeColor = $fgMuted
+    $lblRepState5.Location = New-Object System.Drawing.Point(12, 27); $lblRepState5.Size = New-Object System.Drawing.Size(406, 19)
     $pnlRep5.Controls.Add($lblRepState5)
+    $lblRepState5.BringToFront()
 
     $btnCleanTemp5 = New-Object System.Windows.Forms.Button
-    $btnCleanTemp5.Text = "Limpar Arquivos Tempor$([char]0x00E1)rios"; $btnCleanTemp5.BackColor = $bgInput; $btnCleanTemp5.ForeColor = $fgText
+    $btnCleanTemp5.Text = "Limpar Temp"; $btnCleanTemp5.BackColor = $bgInput; $btnCleanTemp5.ForeColor = $fgText
     $btnCleanTemp5.Font = $fontSec; $btnCleanTemp5.FlatStyle = "Flat"; $btnCleanTemp5.FlatAppearance.BorderColor = $borderCol
-    $btnCleanTemp5.Location = New-Object System.Drawing.Point(14, 42); $btnCleanTemp5.Size = New-Object System.Drawing.Size(272, 38)
+    $btnCleanTemp5.Location = New-Object System.Drawing.Point(12, 49); $btnCleanTemp5.Size = New-Object System.Drawing.Size(131, 27)
     $pnlRep5.Controls.Add($btnCleanTemp5)
 
     $btnSfc5 = New-Object System.Windows.Forms.Button
-    $btnSfc5.Text = "Verificar Sistema (SFC)"; $btnSfc5.BackColor = $bgInput; $btnSfc5.ForeColor = $fgText
+    $btnSfc5.Text = "SFC Scannow"; $btnSfc5.BackColor = $bgInput; $btnSfc5.ForeColor = $fgText
     $btnSfc5.Font = $fontSec; $btnSfc5.FlatStyle = "Flat"; $btnSfc5.FlatAppearance.BorderColor = $borderCol
-    $btnSfc5.Location = New-Object System.Drawing.Point(300, 42); $btnSfc5.Size = New-Object System.Drawing.Size(272, 38)
+    $btnSfc5.Location = New-Object System.Drawing.Point(149, 49); $btnSfc5.Size = New-Object System.Drawing.Size(131, 27)
     $pnlRep5.Controls.Add($btnSfc5)
 
     $btnDism5 = New-Object System.Windows.Forms.Button
-    $btnDism5.Text = "Reparar Imagem (DISM)"; $btnDism5.BackColor = $bgInput; $btnDism5.ForeColor = $fgText
+    $btnDism5.Text = "DISM Repair"; $btnDism5.BackColor = $bgInput; $btnDism5.ForeColor = $fgText
     $btnDism5.Font = $fontSec; $btnDism5.FlatStyle = "Flat"; $btnDism5.FlatAppearance.BorderColor = $borderCol
-    $btnDism5.Location = New-Object System.Drawing.Point(586, 42); $btnDism5.Size = New-Object System.Drawing.Size(272, 38)
+    $btnDism5.Location = New-Object System.Drawing.Point(286, 49); $btnDism5.Size = New-Object System.Drawing.Size(132, 27)
     $pnlRep5.Controls.Add($btnDism5)
 
-    $lblRepHint5 = New-Object System.Windows.Forms.Label
-    $lblRepHint5.Text = "Limpa pastas TEMP e cache do Windows Update ou abre SFC / DISM em uma janela separada."
-    $lblRepHint5.ForeColor = $fgMuted
-    $lblRepHint5.Location = New-Object System.Drawing.Point(14, 86); $lblRepHint5.Size = New-Object System.Drawing.Size(844, 18)
-    $pnlRep5.Controls.Add($lblRepHint5)
-
-    # Card 8 (Pagina 2): Chave de Ativacao e Licenca do Windows
+    # Card 8: Chave de Ativacao e Licenca do Windows (Faixa inferior compacta)
     $pnlKey5 = New-Object System.Windows.Forms.Panel
-    $pnlKey5.Size = New-Object System.Drawing.Size(872, 112)
+    $pnlKey5.Size = New-Object System.Drawing.Size(872, 72)
     $pnlKey5.BackColor = $bgCard
     $pnlCardsArea5.Controls.Add($pnlKey5)
 
     $lblKeyTitle5 = New-Object System.Windows.Forms.Label
     $lblKeyTitle5.Text = "8. Chave de Ativa$([char]0x00E7)$([char]0x00E3)o e Licen$([char]0x00E7)a do Windows"
     $lblKeyTitle5.Font = $fontSec; $lblKeyTitle5.ForeColor = $fgText
-    $lblKeyTitle5.Location = New-Object System.Drawing.Point(14, 10); $lblKeyTitle5.AutoSize = $true
+    $lblKeyTitle5.Location = New-Object System.Drawing.Point(14, 8); $lblKeyTitle5.AutoSize = $true
     $pnlKey5.Controls.Add($lblKeyTitle5)
 
     $lblKeyState5 = New-Object System.Windows.Forms.Label
     $lblKeyState5.Text = "Licen$([char]0x00E7)a: Detectando..."
     $lblKeyState5.Font = $fontSec; $lblKeyState5.ForeColor = $accentOk
     $lblKeyState5.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
-    $lblKeyState5.Location = New-Object System.Drawing.Point(400, 10); $lblKeyState5.Size = New-Object System.Drawing.Size(458, 20)
+    $lblKeyState5.Location = New-Object System.Drawing.Point(400, 8); $lblKeyState5.Size = New-Object System.Drawing.Size(458, 21)
     $pnlKey5.Controls.Add($lblKeyState5)
 
     $btnCopyBiosKey5 = New-Object System.Windows.Forms.Button
     $btnCopyBiosKey5.Text = "Copiar Chave BIOS (OEM)"; $btnCopyBiosKey5.BackColor = $bgInput; $btnCopyBiosKey5.ForeColor = $fgText
     $btnCopyBiosKey5.Font = $fontSec; $btnCopyBiosKey5.FlatStyle = "Flat"; $btnCopyBiosKey5.FlatAppearance.BorderColor = $borderCol
-    $btnCopyBiosKey5.Location = New-Object System.Drawing.Point(14, 42); $btnCopyBiosKey5.Size = New-Object System.Drawing.Size(415, 38)
+    $btnCopyBiosKey5.Location = New-Object System.Drawing.Point(14, 33); $btnCopyBiosKey5.Size = New-Object System.Drawing.Size(214, 28)
     $pnlKey5.Controls.Add($btnCopyBiosKey5)
 
     $btnCopySysKey5 = New-Object System.Windows.Forms.Button
     $btnCopySysKey5.Text = "Copiar Chave do Sistema"; $btnCopySysKey5.BackColor = $bgInput; $btnCopySysKey5.ForeColor = $fgText
     $btnCopySysKey5.Font = $fontSec; $btnCopySysKey5.FlatStyle = "Flat"; $btnCopySysKey5.FlatAppearance.BorderColor = $borderCol
-    $btnCopySysKey5.Location = New-Object System.Drawing.Point(443, 42); $btnCopySysKey5.Size = New-Object System.Drawing.Size(415, 38)
+    $btnCopySysKey5.Location = New-Object System.Drawing.Point(236, 33); $btnCopySysKey5.Size = New-Object System.Drawing.Size(214, 28)
     $pnlKey5.Controls.Add($btnCopySysKey5)
 
     $lblKeyInfo5 = New-Object System.Windows.Forms.Label
-    $lblKeyInfo5.Text = "BIOS (OEM): Detectando...   |   Sistema: Detectando..."
+    $lblKeyInfo5.Text = "BIOS (OEM): Detectando...`r`nSistema: Detectando..."
+    $lblKeyInfo5.Font = $fontStatus5
     $lblKeyInfo5.ForeColor = $fgMuted
-    $lblKeyInfo5.Location = New-Object System.Drawing.Point(14, 86); $lblKeyInfo5.Size = New-Object System.Drawing.Size(844, 18)
+    $lblKeyInfo5.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+    $lblKeyInfo5.Location = New-Object System.Drawing.Point(464, 29); $lblKeyInfo5.Size = New-Object System.Drawing.Size(394, 38)
     $pnlKey5.Controls.Add($lblKeyInfo5)
+
+    # ToolTips de todos os botoes da Aba Sistema
+    $script:GuiToolTip.SetToolTip($btnShortSvc5, "Abre o Gerenciador de Servi$([char]0x00E7)os do Windows (services.msc).")
+    $script:GuiToolTip.SetToolTip($btnShortCtrl5, "Abre o Painel de Controle cl$([char]0x00E1)ssico (control.exe).")
+    $script:GuiToolTip.SetToolTip($btnShortDev5, "Abre o Gerenciador de Dispositivos (devmgmt.msc).")
+    $script:GuiToolTip.SetToolTip($btnShortTemp5, "Abre a pasta de arquivos tempor$([char]0x00E1)rios do usu$([char]0x00E1)rio (%TEMP%).")
+    $script:GuiToolTip.SetToolTip($btnShortReg5, "Abre o Editor de Registro do Windows (regedit.exe).")
+    $script:GuiToolTip.SetToolTip($btnShortProt5, "Abre a Prote$([char]0x00E7)$([char]0x00E3)o do Sistema para gerenciar Pontos de Restaura$([char]0x00E7)$([char]0x00E3)o.")
+    $script:GuiToolTip.SetToolTip($btnShortDisk5, "Abre o Gerenciamento de Disco para parti$([char]0x00E7)$([char]0x00F5)es e volumes (diskmgmt.msc).")
+    $script:GuiToolTip.SetToolTip($btnShortTask5, "Abre o Agendador de Tarefas do Windows (taskschd.msc).")
+    $script:GuiToolTip.SetToolTip($btnShortMsCfg5, "Abre a Configura$([char]0x00E7)$([char]0x00E3)o do Sistema para boot e inicializa$([char]0x00E7)$([char]0x00E3)o (msconfig.exe).")
+    $script:GuiToolTip.SetToolTip($btnShortNet5, "Abre as Conex$([char]0x00F5)es de Rede para adaptadores e IP (ncpa.cpl).")
+
+    $script:GuiToolTip.SetToolTip($btnUpdDef5, "Restaura o comportamento padr$([char]0x00E3)o do Windows Update (ativo).")
+    $script:GuiToolTip.SetToolTip($btnUpdPause5, "Aplica pausa oficial de 20 anos (at$([char]0x00E9) 2046) sem religar sozinho.")
+    $script:GuiToolTip.SetToolTip($btnUpdOpen5, "Abre a p$([char]0x00E1)gina do Windows Update nas Configura$([char]0x00E7)$([char]0x00F5)es.")
+    $script:GuiToolTip.SetToolTip($btnPowBal5, "Ativa o plano Equilibrado (Balanced) via powercfg.")
+    $script:GuiToolTip.SetToolTip($btnPowHigh5, "Cria (se necess$([char]0x00E1)rio) e ativa o plano Alto Desempenho via powercfg.")
+    $script:GuiToolTip.SetToolTip($btnPowUlt5, "Cria (se necess$([char]0x00E1)rio) e ativa o plano Desempenho M$([char]0x00E1)ximo (Ultimate).")
+    $script:GuiToolTip.SetToolTip($btnDefOpen5, "Abre o Windows Defender (Prote$([char]0x00E7)$([char]0x00E3)o contra V$([char]0x00ED)rus) para alternar Tempo Real ou Tamper Protection.")
+    $script:GuiToolTip.SetToolTip($btnDefCpu5, "Alterna o limite m$([char]0x00E9)dio de CPU durante varreduras do Defender entre 25% e 50% (padr$([char]0x00E3)o).")
+    $script:GuiToolTip.SetToolTip($btnHib5, "Ativa ou desativa a Hiberna$([char]0x00E7)$([char]0x00E3)o (gerencia o arquivo hiberfil.sys).")
+    $script:GuiToolTip.SetToolTip($btnFastBoot5, "Ativa ou desativa a Inicializa$([char]0x00E7)$([char]0x00E3)o R$([char]0x00E1)pida (HiberbootEnabled).")
+    $script:GuiToolTip.SetToolTip($btnRestorePt5, "Cria um ponto de restaura$([char]0x00E7)$([char]0x00E3)o manual ignorando a trava de 24 horas do Windows.")
+    $script:GuiToolTip.SetToolTip($btnUacOn5, "Reativa o Controle de Conta de Usu$([char]0x00E1)rio (padr$([char]0x00E3)o recomendado antes de entregar).")
+    $script:GuiToolTip.SetToolTip($btnUacOff5, "Silencia os avisos do UAC (Nunca Notificar) para agilizar instala$([char]0x00E7)$([char]0x00F5)es em bancada.")
+    $script:GuiToolTip.SetToolTip($btnCleanTemp5, "Limpa %TEMP%, C:\Windows\Temp e o cache de download do Windows Update.")
+    $script:GuiToolTip.SetToolTip($btnSfc5, "Executa sfc /scannow em uma nova janela do PowerShell para verificar arquivos do sistema.")
+    $script:GuiToolTip.SetToolTip($btnDism5, "Executa DISM /RestoreHealth em uma nova janela do PowerShell para reparar a imagem.")
+    $script:GuiToolTip.SetToolTip($btnCopyBiosKey5, "Copia para a $([char]0x00E1)rea de transfer$([char]0x00EA)ncia a chave OEM gravada na BIOS/UEFI.")
+    $script:GuiToolTip.SetToolTip($btnCopySysKey5, "Copia para a $([char]0x00E1)rea de transfer$([char]0x00EA)ncia a chave instalada no Registro do sistema.")
 
     # Paginacao e Rodape Aba 5
     $btnPrevPage5 = New-Object System.Windows.Forms.Button
@@ -5126,7 +6261,7 @@ finally {
     $tabPanel5.Controls.Add($btnPrevPage5)
 
     $lblPageNum5 = New-Object System.Windows.Forms.Label
-    $lblPageNum5.Text = "P$([char]0x00E1)g. 1/2"; $lblPageNum5.ForeColor = $fgText; $lblPageNum5.Font = $fontSec
+    $lblPageNum5.Text = "P$([char]0x00E1)g. 1/1"; $lblPageNum5.ForeColor = $fgText; $lblPageNum5.Font = $fontSec
     $lblPageNum5.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
     $lblPageNum5.Location = New-Object System.Drawing.Point(100, 483); $lblPageNum5.Size = New-Object System.Drawing.Size(84, 20)
     $tabPanel5.Controls.Add($lblPageNum5)
@@ -5149,12 +6284,16 @@ finally {
     $lblStatus5.Location = New-Object System.Drawing.Point(234, 523); $lblStatus5.Size = New-Object System.Drawing.Size(638, 22)
     $tabPanel5.Controls.Add($lblStatus5)
 
-    $lblPowerTitle5.Text = "7. Plano de Energia do Windows"
     $btnShortSvc5.Add_Click({ Start-Process "services.msc"; $lblStatus5.Text = "Servi$([char]0x00E7)os do Windows aberto." })
     $btnShortCtrl5.Add_Click({ Start-Process "control.exe"; $lblStatus5.Text = "Painel de Controle aberto." })
     $btnShortDev5.Add_Click({ Start-Process "devmgmt.msc"; $lblStatus5.Text = "Gerenciador de Dispositivos aberto." })
     $btnShortTemp5.Add_Click({ Start-Process "explorer.exe" "`"$env:TEMP`""; $lblStatus5.Text = "Pasta TEMP do usu$([char]0x00E1)rio aberta." })
     $btnShortReg5.Add_Click({ Start-Process "regedit.exe"; $lblStatus5.Text = "Editor de Registro aberto." })
+    $btnShortProt5.Add_Click({ Start-Process "SystemPropertiesProtection.exe"; $lblStatus5.Text = "Prote$([char]0x00E7)$([char]0x00E3)o do Sistema aberta." })
+    $btnShortDisk5.Add_Click({ Start-Process "diskmgmt.msc"; $lblStatus5.Text = "Gerenciamento de Disco aberto." })
+    $btnShortTask5.Add_Click({ Start-Process "taskschd.msc"; $lblStatus5.Text = "Agendador de Tarefas aberto." })
+    $btnShortMsCfg5.Add_Click({ Start-Process "msconfig.exe"; $lblStatus5.Text = "Configura$([char]0x00E7)$([char]0x00E3)o do Sistema aberta." })
+    $btnShortNet5.Add_Click({ Start-Process "ncpa.cpl"; $lblStatus5.Text = "Conex$([char]0x00F5)es de Rede abertas." })
 
     $script:BiosKey5 = $null
     $script:SysKey5 = $null
@@ -5185,7 +6324,7 @@ finally {
                 $keyOutput = $keyPart1 + "N" + $keyPart2
             }
             if ($keyOutput.Length -eq 25) {
-                return ($keyOutput.Substring(0,5) + "-" + $keyOutput.Substring(5,5) + "-" + $keyOutput.Substring(10,5) + "-" + $keyOutput.Substring(15,5) + "-" + $keyOutput.Substring(20,5))
+                return ($keyOutput.Substring(0, 5) + "-" + $keyOutput.Substring(5, 5) + "-" + $keyOutput.Substring(10, 5) + "-" + $keyOutput.Substring(15, 5) + "-" + $keyOutput.Substring(20, 5))
             }
         }
         catch {}
@@ -5239,25 +6378,25 @@ finally {
 
         $bDisp = if ($bKey) { $bKey } else { "N$([char]0x00E3)o gravada na BIOS" }
         $sDisp = if ($sKey) { $sKey } else { "Licen$([char]0x00E7)a Digital (Sem chave fixa)" }
-        $lblKeyInfo5.Text = "BIOS (OEM): $bDisp   |   Sistema: $sDisp"
+        $lblKeyInfo5.Text = "BIOS (OEM): $bDisp`r`nSistema: $sDisp"
         $btnCopyBiosKey5.Enabled = ($null -ne $bKey)
         $btnCopySysKey5.Enabled = ($null -ne $sKey)
     }
 
     $btnCopyBiosKey5.Add_Click({
-        if ($script:BiosKey5) {
-            try { [System.Windows.Forms.Clipboard]::SetText($script:BiosKey5); $lblStatus5.Text = "Chave BIOS (OEM) copiada: $($script:BiosKey5)" } catch {}
-        }
-    })
+            if ($script:BiosKey5) {
+                try { [System.Windows.Forms.Clipboard]::SetText($script:BiosKey5); $lblStatus5.Text = "Chave BIOS (OEM) copiada: $($script:BiosKey5)" } catch {}
+            }
+        })
     $btnCopySysKey5.Add_Click({
-        if ($script:SysKey5) {
-            try { [System.Windows.Forms.Clipboard]::SetText($script:SysKey5); $lblStatus5.Text = "Chave do Sistema copiada: $($script:SysKey5)" } catch {}
-        }
-    })
+            if ($script:SysKey5) {
+                try { [System.Windows.Forms.Clipboard]::SetText($script:SysKey5); $lblStatus5.Text = "Chave do Sistema copiada: $($script:SysKey5)" } catch {}
+            }
+        })
 
-    $cards5 = @($pnlShortcuts5, $pnlUpd5, $pnlDef5, $pnlExtra5, $pnlUac5, $pnlRep5, $pnlPower5, $pnlKey5)
+    $cards5 = @($pnlShortcuts5, $pnlUpd5, $pnlPower5, $pnlDef5, $pnlExtra5, $pnlUac5, $pnlRep5, $pnlKey5)
     $script:CurrentPage5 = 0
-    $pageSize5 = 4
+    $pageSize5 = 8
 
     $renderPage5 = {
         $total = $cards5.Count
@@ -5267,11 +6406,24 @@ finally {
         $start = $script:CurrentPage5 * $pageSize5
         $end = $start + $pageSize5 - 1
 
+        $colW5 = 430; $gapX5 = 12; $gapY5 = 8; $gridH5 = 84
         for ($idx = 0; $idx -lt $total; $idx++) {
             $c = $cards5[$idx]
             if ($idx -ge $start -and $idx -le $end) {
                 $slot = $idx - $start
-                $c.Location = New-Object System.Drawing.Point(0, ($slot * 119))
+                if ($slot -eq 0) {
+                    $c.Location = New-Object System.Drawing.Point(0, 0)
+                }
+                elseif ($slot -ge 1 -and $slot -le 6) {
+                    $gIdx = $slot - 1
+                    $col = $gIdx % 2
+                    $row = [int][Math]::Floor($gIdx / 2)
+                    $c.Location = New-Object System.Drawing.Point(($col * ($colW5 + $gapX5)), (108 + $gapY5 + ($row * ($gridH5 + $gapY5))))
+                }
+                else {
+                    $extraRow = $slot - 7
+                    $c.Location = New-Object System.Drawing.Point(0, (108 + $gapY5 + (3 * ($gridH5 + $gapY5)) + ($extraRow * (72 + $gapY5))))
+                }
                 $c.Visible = $true
             }
             else {
@@ -5281,6 +6433,10 @@ finally {
         $lblPageNum5.Text = "P$([char]0x00E1)g. $($script:CurrentPage5 + 1)/$totalPages"
         $btnPrevPage5.Enabled = ($script:CurrentPage5 -gt 0)
         $btnNextPage5.Enabled = (($script:CurrentPage5 + 1) -lt $totalPages)
+        $hasMulti5 = ($totalPages -gt 1)
+        $btnPrevPage5.Visible = $hasMulti5
+        $lblPageNum5.Visible = $hasMulti5
+        $btnNextPage5.Visible = $hasMulti5
     }
 
     $btnPrevPage5.Add_Click({ $script:CurrentPage5--; & $renderPage5 })
@@ -5310,9 +6466,9 @@ finally {
         $activeScheme = ""
         try { $activeScheme = (powercfg -getactivescheme) -join " " } catch {}
         $activePlanName = if ($activeScheme -match '\(([^)]+)\)') { $matches[1].Trim() } else { "Personalizado" }
-        $isBal  = ($activeScheme -match "381b4222-f694-41f0-9685-ff5bb260df2e" -or $activePlanName -match "(?i)Equilibrado|Balanced")
+        $isBal = ($activeScheme -match "381b4222-f694-41f0-9685-ff5bb260df2e" -or $activePlanName -match "(?i)Equilibrado|Balanced")
         $isHigh = ($activeScheme -match "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c" -or $activePlanName -match "(?i)Alto desempenho|High performance")
-        $isUlt  = ($activeScheme -match "e9a42b02-d5df-448d-aa00-03f14749eb61" -or $activePlanName -match "(?i)Desempenho M|Ultimate")
+        $isUlt = ($activeScheme -match "e9a42b02-d5df-448d-aa00-03f14749eb61" -or $activePlanName -match "(?i)Desempenho M|Ultimate")
         & $setToggleStyle5 -Btn $btnPowBal5  -IsSelected $isBal
         & $setToggleStyle5 -Btn $btnPowHigh5 -IsSelected $isHigh
         & $setToggleStyle5 -Btn $btnPowUlt5  -IsSelected $isUlt
@@ -5323,9 +6479,9 @@ finally {
         $wuStartTxt = if (-not $wuSvc) { "Ausente" } else {
             switch ("$($wuSvc.StartType)") {
                 "Automatic" { "Autom$([char]0x00E1)tico" }
-                "Manual"    { "Manual" }
-                "Disabled"  { "Desativado" }
-                default     { "$($wuSvc.StartType)" }
+                "Manual" { "Manual" }
+                "Disabled" { "Desativado" }
+                default { "$($wuSvc.StartType)" }
             }
         }
         $pauseEndStr = $null
@@ -5347,9 +6503,10 @@ finally {
         # 3. Defender (Diagnostico real)
         $defSvc = Get-Service -Name "WinDefend" -ErrorAction SilentlyContinue
         if (-not $defSvc -or $defSvc.Status -ne "Running") {
-            $lblDefState5.Text = "Servi$([char]0x00E7)o Inativo ou Gerenciado por Outro Antiv$([char]0x00ED)rus"
-            $lblDefState5.ForeColor = $fgMuted
+            $lblDefState5.Text = "Status: Inativo  |  CPU Scan: Indispon$([char]0x00ED)vel"
+            $lblDefState5.ForeColor = [System.Drawing.Color]::FromArgb(235, 175, 45)
             $btnDefCpu5.Enabled = $false
+            $btnDefCpu5.Text = "CPU Scan (25% / 50%)"
         }
         else {
             $btnDefCpu5.Enabled = $true
@@ -5367,11 +6524,12 @@ finally {
             }
             catch {}
             $script:DefCpuLimited5 = ($cpuLim -gt 0 -and $cpuLim -le 25)
-            $rtTxt = if ($rtActive) { "Ativa" } else { "Desativada" }
-            $tpTxt = if ($tamper) { "Ativa" } else { "Inativa" }
-            $lblDefState5.Text = "Tempo Real: $rtTxt  |  Tamper: $tpTxt  |  Assinaturas: $sigDateStr"
-            $lblDefState5.ForeColor = if ($rtActive) { $accentOk } else { [System.Drawing.Color]::FromArgb(235, 75, 75) }
-            $btnDefCpu5.Text = if ($script:DefCpuLimited5) { "Restaurar CPU Scan (50%)" } else { "Limitar CPU Scan (25%)" }
+            $rtTxt = if ($rtActive) { "Ativo" } else { "Inativo" }
+            $tpTxt = if ($tamper) { "Ativo" } else { "Inativo" }
+            $lblDefState5.Text = "Status: $rtTxt  |  Tamper: $tpTxt  |  CPU Scan: $cpuLim%"
+            $lblDefState5.ForeColor = if ($rtActive) { $accentOk } else { [System.Drawing.Color]::FromArgb(235, 175, 45) }
+            $btnDefCpu5.Text = if ($script:DefCpuLimited5) { "Alternar p/ 50%" } else { "Limitar p/ 25%" }
+            $script:GuiToolTip.SetToolTip($lblDefState5, "Tempo Real: $rtTxt | Tamper Protection: $tpTxt | Assinaturas: $sigDateStr | CPU Scan: $cpuLim%")
         }
 
         # 4. Hibernacao & Fast Startup
@@ -5382,8 +6540,8 @@ finally {
         $hibStr = if ($script:HibEnabled5) { "Ativa" } else { "Desativada" }
         $fbStr = if ($script:FastBootEnabled5) { "Ativa" } else { "Desativada" }
         $lblExtraState5.Text = "Hiberna$([char]0x00E7)$([char]0x00E3)o: $hibStr  |  Inic. R$([char]0x00E1)pida: $fbStr"
-        $btnHib5.Text = if ($script:HibEnabled5) { "Desativar Hiberna$([char]0x00E7)$([char]0x00E3)o" } else { "Ativar Hiberna$([char]0x00E7)$([char]0x00E3)o" }
-        $btnFastBoot5.Text = if ($script:FastBootEnabled5) { "Desativar Inicializa$([char]0x00E7)$([char]0x00E3)o R$([char]0x00E1)pida" } else { "Ativar Inicializa$([char]0x00E7)$([char]0x00E3)o R$([char]0x00E1)pida" }
+        $btnHib5.Text = if ($script:HibEnabled5) { "Desat. Hibern." } else { "Ativar Hibern." }
+        $btnFastBoot5.Text = if ($script:FastBootEnabled5) { "FastBoot (Off)" } else { "FastBoot (On)" }
 
         # 5. UAC (Controle de Conta de Usuario)
         $uacPrompt = 5; $uacEnable = 1
@@ -5448,7 +6606,7 @@ finally {
             reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" /v "NoAutoUpdate" /f 2>$null | Out-Null
             reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" /v "AUOptions" /f 2>$null | Out-Null
             $uxKey = "HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
-            foreach ($vName in @("PauseUpdatesStartTime","PauseUpdatesExpiryTime","PauseFeatureUpdatesStartTime","PauseFeatureUpdatesEndTime","PauseQualityUpdatesStartTime","PauseQualityUpdatesEndTime")) {
+            foreach ($vName in @("PauseUpdatesStartTime", "PauseUpdatesExpiryTime", "PauseFeatureUpdatesStartTime", "PauseFeatureUpdatesEndTime", "PauseQualityUpdatesStartTime", "PauseQualityUpdatesEndTime")) {
                 reg delete $uxKey /v $vName /f 2>$null | Out-Null
             }
             Set-Service -Name "wuauserv" -StartupType Manual -ErrorAction SilentlyContinue
@@ -5610,9 +6768,21 @@ finally {
     $tabPanel6.Controls.Add($btnHwDisk)
 
     $btnHwStress = New-Object System.Windows.Forms.Button
-    $btnHwStress.Text = "Sensores/Estresse"; $btnHwStress.Font = $fontSec; $btnHwStress.FlatStyle = "Flat"; $btnHwStress.FlatAppearance.BorderSize = 0
+    $btnHwStress.Text = "$([char]0x00C1)rea de Teste"; $btnHwStress.Font = $fontSec; $btnHwStress.FlatStyle = "Flat"; $btnHwStress.FlatAppearance.BorderSize = 0
     $btnHwStress.Location = New-Object System.Drawing.Point(735, 0); $btnHwStress.Size = New-Object System.Drawing.Size(137, 32)
     $tabPanel6.Controls.Add($btnHwStress)
+
+    $btnHwBat = New-Object System.Windows.Forms.Button
+    $btnHwBat.Text = "Bateria"; $btnHwBat.Font = $fontSec; $btnHwBat.FlatStyle = "Flat"; $btnHwBat.FlatAppearance.BorderSize = 0
+    $btnHwBat.Location = New-Object System.Drawing.Point(0, 0); $btnHwBat.Size = New-Object System.Drawing.Size(96, 32)
+    $btnHwBat.Visible = $false
+    $tabPanel6.Controls.Add($btnHwBat)
+
+    $btnHwNet = New-Object System.Windows.Forms.Button
+    $btnHwNet.Text = "Rede"; $btnHwNet.Font = $fontSec; $btnHwNet.FlatStyle = "Flat"; $btnHwNet.FlatAppearance.BorderSize = 0
+    $btnHwNet.Location = New-Object System.Drawing.Point(0, 0); $btnHwNet.Size = New-Object System.Drawing.Size(96, 32)
+    $btnHwNet.Visible = $false
+    $tabPanel6.Controls.Add($btnHwNet)
 
     # Sub-paineis (872 x 462)
     $pnlHwCpu = New-Object System.Windows.Forms.Panel; $pnlHwCpu.Location = New-Object System.Drawing.Point(0, 40); $pnlHwCpu.Size = New-Object System.Drawing.Size(872, 462); $pnlHwCpu.BackColor = $bgCard; $tabPanel6.Controls.Add($pnlHwCpu)
@@ -5620,7 +6790,44 @@ finally {
     $pnlHwMem = New-Object System.Windows.Forms.Panel; $pnlHwMem.Location = New-Object System.Drawing.Point(0, 40); $pnlHwMem.Size = New-Object System.Drawing.Size(872, 462); $pnlHwMem.BackColor = $bgCard; $pnlHwMem.Visible = $false; $tabPanel6.Controls.Add($pnlHwMem)
     $pnlHwGpu = New-Object System.Windows.Forms.Panel; $pnlHwGpu.Location = New-Object System.Drawing.Point(0, 40); $pnlHwGpu.Size = New-Object System.Drawing.Size(872, 462); $pnlHwGpu.BackColor = $bgCard; $pnlHwGpu.Visible = $false; $tabPanel6.Controls.Add($pnlHwGpu)
     $pnlHwDisk = New-Object System.Windows.Forms.Panel; $pnlHwDisk.Location = New-Object System.Drawing.Point(0, 40); $pnlHwDisk.Size = New-Object System.Drawing.Size(872, 462); $pnlHwDisk.BackColor = $bgCard; $pnlHwDisk.Visible = $false; $tabPanel6.Controls.Add($pnlHwDisk)
+    $pnlHwBat = New-Object System.Windows.Forms.Panel; $pnlHwBat.Location = New-Object System.Drawing.Point(0, 40); $pnlHwBat.Size = New-Object System.Drawing.Size(872, 462); $pnlHwBat.BackColor = $bgCard; $pnlHwBat.Visible = $false; $tabPanel6.Controls.Add($pnlHwBat)
+    $pnlHwNet = New-Object System.Windows.Forms.Panel; $pnlHwNet.Location = New-Object System.Drawing.Point(0, 40); $pnlHwNet.Size = New-Object System.Drawing.Size(872, 462); $pnlHwNet.BackColor = $bgCard; $pnlHwNet.Visible = $false; $tabPanel6.Controls.Add($pnlHwNet)
     $pnlHwStress = New-Object System.Windows.Forms.Panel; $pnlHwStress.Location = New-Object System.Drawing.Point(0, 40); $pnlHwStress.Size = New-Object System.Drawing.Size(872, 462); $pnlHwStress.BackColor = $bgMain; $pnlHwStress.Visible = $false; $tabPanel6.Controls.Add($pnlHwStress)
+
+    $script:HasBattery6 = $false
+    $script:ShowNetSubTab6 = $true
+    $script:LastBatReportText6 = ""
+    $script:LastNetReportText6 = ""
+    $script:NetInfo6 = $null
+
+    $layoutHwSubTabs = {
+        $items = @(
+            @{ B = $btnHwCpu; W = 48; Show = $true },
+            @{ B = $btnHwBoard; W = 96; Show = $true },
+            @{ B = $btnHwMem; W = 84; Show = $true },
+            @{ B = $btnHwGpu; W = 48; Show = $true },
+            @{ B = $btnHwDisk; W = 66; Show = $true },
+            @{ B = $btnHwBat; W = 70; Show = [bool]$script:HasBattery6 },
+            @{ B = $btnHwNet; W = 54; Show = [bool]$script:ShowNetSubTab6 },
+            @{ B = $btnHwStress; W = 116; Show = $true }
+        )
+        $visibleItems = @($items | Where-Object { $_.Show })
+        foreach ($it in $items) { $it.B.Visible = [bool]$it.Show }
+        $gap = 6
+        $totalW = 872 - ($gap * ($visibleItems.Count - 1))
+        $baseSum = 0
+        foreach ($it in $visibleItems) { $baseSum += [int]$it.W }
+        $extra = [Math]::Max(0, ($totalW - $baseSum))
+        $perAdd = [int][Math]::Floor($extra / $visibleItems.Count)
+        $rem = $extra - ($perAdd * $visibleItems.Count)
+        $curX = 0
+        for ($i = 0; $i -lt $visibleItems.Count; $i++) {
+            $wBtn = [int]$visibleItems[$i].W + $perAdd + $(if ($i -eq ($visibleItems.Count - 1)) { $rem } else { 0 })
+            $visibleItems[$i].B.Location = New-Object System.Drawing.Point($curX, 0)
+            $visibleItems[$i].B.Size = New-Object System.Drawing.Size($wBtn, 32)
+            $curX += $wBtn + $gap
+        }
+    }
 
     # --- SUB-ABA 1: CPU (TEMPO REAL + INVENTARIO) ---
     $lblCpuLive6 = New-Object System.Windows.Forms.Label
@@ -5650,130 +6857,130 @@ finally {
     $pnlHwCpu.Controls.Add($btnCpuZ6)
 
     $pnlHwCpu.Add_HandleCreated({
-        $mainWin = $pnlHwCpu.FindForm()
-        if ($mainWin -and -not $script:CpuZCleanupRegistered6) {
-            $script:CpuZCleanupRegistered6 = $true
-            $mainWin.Add_FormClosing({
-                $cpuzTemp = Join-Path $env:TEMP "CLI-Master-DiagCPU"
-                if (Test-Path -LiteralPath $cpuzTemp) {
-                    Get-Process -Name "cpuz_x64", "cpuz_x32", "cpuz" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-                    Remove-Item -LiteralPath $cpuzTemp -Recurse -Force -ErrorAction SilentlyContinue
-                }
-            })
-        }
-    })
+            $mainWin = $pnlHwCpu.FindForm()
+            if ($mainWin -and -not $script:CpuZCleanupRegistered6) {
+                $script:CpuZCleanupRegistered6 = $true
+                $mainWin.Add_FormClosing({
+                        $cpuzTemp = Join-Path $env:TEMP "CLI-Master-DiagCPU"
+                        if (Test-Path -LiteralPath $cpuzTemp) {
+                            Get-Process -Name "cpuz_x64", "cpuz_x32", "cpuz" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+                            Remove-Item -LiteralPath $cpuzTemp -Recurse -Force -ErrorAction SilentlyContinue
+                        }
+                    })
+            }
+        })
 
     $btnCpuZ6.Add_Click({
-        $exeName = if ([Environment]::Is64BitOperatingSystem) { "cpuz_x64.exe" } else { "cpuz_x32.exe" }
-        $extractDir = Join-Path $env:TEMP "CLI-Master-DiagCPU"
+            $exeName = if ([Environment]::Is64BitOperatingSystem) { "cpuz_x64.exe" } else { "cpuz_x32.exe" }
+            $extractDir = Join-Path $env:TEMP "CLI-Master-DiagCPU"
 
-        $cachedExe = Get-ChildItem -Path $extractDir -Filter $exeName -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($cachedExe) {
-            $lblStatus6.Text = "Abrindo CPU-Z..."
-            Start-Process -FilePath $cachedExe.FullName
-            return
-        }
-
-        $btnCpuZ6.Enabled = $false
-        $ownerForm = $pnlHwCpu.FindForm()
-
-        $modal = New-Object System.Windows.Forms.Form
-        $modal.Text = "Carregando Ferramenta"
-        $modal.Size = New-Object System.Drawing.Size(400, 135)
-        $modal.FormBorderStyle = "FixedDialog"
-        $modal.ControlBox = $false
-        $modal.StartPosition = "Manual"; if ($ownerForm) { $modal.Location = New-Object System.Drawing.Point(($ownerForm.Location.X + [int](($ownerForm.Width - $modal.Width) / 2)), ($ownerForm.Location.Y + [int](($ownerForm.Height - $modal.Height) / 2))) } else { $modal.StartPosition = "CenterScreen" }
-        $modal.BackColor = $bgCard
-        $modal.TopMost = $true
-        $modal.Add_HandleCreated({
-            if ($isDark) {
-                try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($modal.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
-            }
-        })
-        $modal.Add_Paint({
-            param($s, $e)
-            $pen = New-Object System.Drawing.Pen($accent, 2)
-            $e.Graphics.DrawRectangle($pen, 1, 1, ($s.ClientSize.Width - 3), ($s.ClientSize.Height - 3))
-            $pen.Dispose()
-        })
-
-        $lblModal = New-Object System.Windows.Forms.Label
-        $lblModal.Text = "Aguarde, preparando o CPU-Z..."
-        $lblModal.Font = $fontSec
-        $lblModal.ForeColor = $fgText
-        $lblModal.Location = New-Object System.Drawing.Point(20, 20)
-        $lblModal.Size = New-Object System.Drawing.Size(350, 24)
-        $modal.Controls.Add($lblModal)
-
-        $pbModal = New-Object System.Windows.Forms.ProgressBar
-        $pbModal.Style = "Marquee"
-        $pbModal.MarqueeAnimationSpeed = 25
-        $pbModal.Location = New-Object System.Drawing.Point(20, 54)
-        $pbModal.Size = New-Object System.Drawing.Size(345, 20)
-        $modal.Controls.Add($pbModal)
-
-        if ($ownerForm) { $modal.Show($ownerForm) } else { $modal.Show() }
-        [System.Windows.Forms.Application]::DoEvents()
-
-        try {
-            $baseDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
-            $localZip = Join-Path $baseDir "tools\Diag-CPU.zip"
-            $zipToUse = $null
-            $isTemp = $false
-
-            if (Test-Path -LiteralPath $localZip) {
-                $lblModal.Text = "Aguarde, extraindo pacote local (tools)..."
-                [System.Windows.Forms.Application]::DoEvents()
-                $zipToUse = $localZip
-            }
-            else {
-                $lblModal.Text = "Aguarde, baixando do reposit$([char]0x00F3)rio GitHub..."
-                [System.Windows.Forms.Application]::DoEvents()
-
-                $zipToUse = Join-Path $env:TEMP "Diag-CPU_Repo.zip"
-                $repoUrl = ("https://" + "raw." + "githubusercontent.com" + "/marllonferreira/CLI-Master-Win/main/tools/Diag-CPU.zip")
-
-                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-                Invoke-WebRequest -Uri $repoUrl -OutFile $zipToUse -UseBasicParsing -ErrorAction Stop
-                $isTemp = $true
+            $cachedExe = Get-ChildItem -Path $extractDir -Filter $exeName -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($cachedExe) {
+                $lblStatus6.Text = "Abrindo CPU-Z..."
+                Start-Process -FilePath $cachedExe.FullName
+                return
             }
 
-            $lblModal.Text = "Aguarde, descompactando arquivos..."
+            $btnCpuZ6.Enabled = $false
+            $ownerForm = $pnlHwCpu.FindForm()
+
+            $modal = New-Object System.Windows.Forms.Form
+            $modal.Text = "Carregando Ferramenta"
+            $modal.Size = New-Object System.Drawing.Size(400, 135)
+            $modal.FormBorderStyle = "FixedDialog"
+            $modal.ControlBox = $false
+            $modal.StartPosition = "Manual"; if ($ownerForm) { $modal.Location = New-Object System.Drawing.Point(($ownerForm.Location.X + [int](($ownerForm.Width - $modal.Width) / 2)), ($ownerForm.Location.Y + [int](($ownerForm.Height - $modal.Height) / 2))) } else { $modal.StartPosition = "CenterScreen" }
+            $modal.BackColor = $bgCard
+            $modal.TopMost = $true
+            $modal.Add_HandleCreated({
+                    if ($isDark) {
+                        try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($modal.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
+                    }
+                })
+            $modal.Add_Paint({
+                    param($s, $e)
+                    $pen = New-Object System.Drawing.Pen($accent, 2)
+                    $e.Graphics.DrawRectangle($pen, 1, 1, ($s.ClientSize.Width - 3), ($s.ClientSize.Height - 3))
+                    $pen.Dispose()
+                })
+
+            $lblModal = New-Object System.Windows.Forms.Label
+            $lblModal.Text = "Aguarde, preparando o CPU-Z..."
+            $lblModal.Font = $fontSec
+            $lblModal.ForeColor = $fgText
+            $lblModal.Location = New-Object System.Drawing.Point(20, 20)
+            $lblModal.Size = New-Object System.Drawing.Size(350, 24)
+            $modal.Controls.Add($lblModal)
+
+            $pbModal = New-Object System.Windows.Forms.ProgressBar
+            $pbModal.Style = "Marquee"
+            $pbModal.MarqueeAnimationSpeed = 25
+            $pbModal.Location = New-Object System.Drawing.Point(20, 54)
+            $pbModal.Size = New-Object System.Drawing.Size(345, 20)
+            $modal.Controls.Add($pbModal)
+
+            if ($ownerForm) { $modal.Show($ownerForm) } else { $modal.Show() }
             [System.Windows.Forms.Application]::DoEvents()
 
-            if (-not (Test-Path -LiteralPath $extractDir)) {
-                New-Item -Path $extractDir -ItemType Directory -Force | Out-Null
-            }
+            try {
+                $baseDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
+                $localZip = Join-Path $baseDir "tools\Diag-CPU.zip"
+                $zipToUse = $null
+                $isTemp = $false
 
-            Expand-Archive -Path $zipToUse -DestinationPath $extractDir -Force
-            if ($isTemp -and (Test-Path -LiteralPath $zipToUse)) {
-                Remove-Item -LiteralPath $zipToUse -Force -ErrorAction SilentlyContinue
-            }
+                if (Test-Path -LiteralPath $localZip) {
+                    $lblModal.Text = "Aguarde, extraindo pacote local (tools)..."
+                    [System.Windows.Forms.Application]::DoEvents()
+                    $zipToUse = $localZip
+                }
+                else {
+                    $lblModal.Text = "Aguarde, baixando do reposit$([char]0x00F3)rio GitHub..."
+                    [System.Windows.Forms.Application]::DoEvents()
 
-            $foundExe = Get-ChildItem -Path $extractDir -Filter $exeName -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $foundExe) {
-                $foundExe = Get-ChildItem -Path $extractDir -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            }
-            $modal.Close()
-            $modal.Dispose()
+                    $zipToUse = Join-Path $env:TEMP "Diag-CPU_Repo.zip"
+                    $repoUrl = ("https://" + "raw." + "githubusercontent.com" + "/marllonferreira/CLI-Master-Win/main/tools/Diag-CPU.zip")
 
-            if ($foundExe) {
-                $lblStatus6.Text = "CPU-Z iniciado com sucesso."
-                Start-Process -FilePath $foundExe.FullName
+                    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                    Invoke-WebRequest -Uri $repoUrl -OutFile $zipToUse -UseBasicParsing -ErrorAction Stop
+                    $isTemp = $true
+                }
+
+                $lblModal.Text = "Aguarde, descompactando arquivos..."
+                [System.Windows.Forms.Application]::DoEvents()
+
+                if (-not (Test-Path -LiteralPath $extractDir)) {
+                    New-Item -Path $extractDir -ItemType Directory -Force | Out-Null
+                }
+
+                Expand-Archive -Path $zipToUse -DestinationPath $extractDir -Force
+                if ($isTemp -and (Test-Path -LiteralPath $zipToUse)) {
+                    Remove-Item -LiteralPath $zipToUse -Force -ErrorAction SilentlyContinue
+                }
+
+                $foundExe = Get-ChildItem -Path $extractDir -Filter $exeName -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                if (-not $foundExe) {
+                    $foundExe = Get-ChildItem -Path $extractDir -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                }
+                $modal.Close()
+                $modal.Dispose()
+
+                if ($foundExe) {
+                    $lblStatus6.Text = "CPU-Z iniciado com sucesso."
+                    Start-Process -FilePath $foundExe.FullName
+                }
+                else {
+                    throw "Execut$([char]0x00E1)vel $exeName n$([char]0x00E3)o encontrado dentro de tools\Diag-CPU.zip."
+                }
             }
-            else {
-                throw "Execut$([char]0x00E1)vel $exeName n$([char]0x00E3)o encontrado dentro de tools\Diag-CPU.zip."
+            catch {
+                if ($modal -and -not $modal.IsDisposed) { $modal.Close(); $modal.Dispose() }
+                $lblStatus6.Text = "Falha ao abrir CPU-Z."
+                $null = Show-ThemedMessageBox -Message "N$([char]0x00E3)o foi poss$([char]0x00ED)vel iniciar o CPU-Z.`n`nDetalhe: $($_.Exception.Message)" -Title "CPU-Z" -Buttons "OK" -Icon "Warning" -Owner $form -IsDark $isDark
             }
-        }
-        catch {
-            if ($modal -and -not $modal.IsDisposed) { $modal.Close(); $modal.Dispose() }
-            $lblStatus6.Text = "Falha ao abrir CPU-Z."
-            $null = Show-ThemedMessageBox -Message "N$([char]0x00E3)o foi poss$([char]0x00ED)vel iniciar o CPU-Z.`n`nDetalhe: $($_.Exception.Message)" -Title "CPU-Z" -Buttons "OK" -Icon "Warning" -Owner $form -IsDark $isDark
-        }
-        finally {
-            $btnCpuZ6.Enabled = $true
-        }
-    })
+            finally {
+                $btnCpuZ6.Enabled = $true
+            }
+        })
 
     # --- SUB-ABA 2: PLACA-MAE & BIOS ---
     $txtHwBoard = New-Object System.Windows.Forms.TextBox
@@ -5830,130 +7037,130 @@ finally {
     $pnlHwGpu.Controls.Add($btnGpuZ6)
 
     $pnlHwGpu.Add_HandleCreated({
-        $mainWin = $pnlHwGpu.FindForm()
-        if ($mainWin -and -not $script:GpuZCleanupRegistered6) {
-            $script:GpuZCleanupRegistered6 = $true
-            $mainWin.Add_FormClosing({
-                $gpuzTemp = Join-Path $env:TEMP "CLI-Master-DiagGPU"
-                if (Test-Path -LiteralPath $gpuzTemp) {
-                    Get-Process -Name "Diag-GPU", "GPU-Z" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-                    Remove-Item -LiteralPath $gpuzTemp -Recurse -Force -ErrorAction SilentlyContinue
-                }
-            })
-        }
-    })
+            $mainWin = $pnlHwGpu.FindForm()
+            if ($mainWin -and -not $script:GpuZCleanupRegistered6) {
+                $script:GpuZCleanupRegistered6 = $true
+                $mainWin.Add_FormClosing({
+                        $gpuzTemp = Join-Path $env:TEMP "CLI-Master-DiagGPU"
+                        if (Test-Path -LiteralPath $gpuzTemp) {
+                            Get-Process -Name "Diag-GPU", "GPU-Z" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+                            Remove-Item -LiteralPath $gpuzTemp -Recurse -Force -ErrorAction SilentlyContinue
+                        }
+                    })
+            }
+        })
 
     $btnGpuZ6.Add_Click({
-        $exeName = "Diag-GPU.exe"
-        $extractDir = Join-Path $env:TEMP "CLI-Master-DiagGPU"
+            $exeName = "Diag-GPU.exe"
+            $extractDir = Join-Path $env:TEMP "CLI-Master-DiagGPU"
 
-        $cachedExe = Get-ChildItem -Path $extractDir -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($cachedExe) {
-            $lblStatus6.Text = "Abrindo GPU-Z..."
-            Start-Process -FilePath $cachedExe.FullName
-            return
-        }
-
-        $btnGpuZ6.Enabled = $false
-        $ownerForm = $pnlHwGpu.FindForm()
-
-        $modal = New-Object System.Windows.Forms.Form
-        $modal.Text = "Carregando Ferramenta"
-        $modal.Size = New-Object System.Drawing.Size(400, 135)
-        $modal.FormBorderStyle = "FixedDialog"
-        $modal.ControlBox = $false
-        $modal.StartPosition = "Manual"; if ($ownerForm) { $modal.Location = New-Object System.Drawing.Point(($ownerForm.Location.X + [int](($ownerForm.Width - $modal.Width) / 2)), ($ownerForm.Location.Y + [int](($ownerForm.Height - $modal.Height) / 2))) } else { $modal.StartPosition = "CenterScreen" }
-        $modal.BackColor = $bgCard
-        $modal.TopMost = $true
-        $modal.Add_HandleCreated({
-            if ($isDark) {
-                try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($modal.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
-            }
-        })
-        $modal.Add_Paint({
-            param($s, $e)
-            $pen = New-Object System.Drawing.Pen($accent, 2)
-            $e.Graphics.DrawRectangle($pen, 1, 1, ($s.ClientSize.Width - 3), ($s.ClientSize.Height - 3))
-            $pen.Dispose()
-        })
-
-        $lblModal = New-Object System.Windows.Forms.Label
-        $lblModal.Text = "Aguarde, preparando o GPU-Z..."
-        $lblModal.Font = $fontSec
-        $lblModal.ForeColor = $fgText
-        $lblModal.Location = New-Object System.Drawing.Point(20, 20)
-        $lblModal.Size = New-Object System.Drawing.Size(350, 24)
-        $modal.Controls.Add($lblModal)
-
-        $pbModal = New-Object System.Windows.Forms.ProgressBar
-        $pbModal.Style = "Marquee"
-        $pbModal.MarqueeAnimationSpeed = 25
-        $pbModal.Location = New-Object System.Drawing.Point(20, 54)
-        $pbModal.Size = New-Object System.Drawing.Size(345, 20)
-        $modal.Controls.Add($pbModal)
-
-        if ($ownerForm) { $modal.Show($ownerForm) } else { $modal.Show() }
-        [System.Windows.Forms.Application]::DoEvents()
-
-        try {
-            $baseDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
-            $localZip = Join-Path $baseDir "tools\Diag-GPU.zip"
-            $zipToUse = $null
-            $isTemp = $false
-
-            if (Test-Path -LiteralPath $localZip) {
-                $lblModal.Text = "Aguarde, extraindo pacote local (tools)..."
-                [System.Windows.Forms.Application]::DoEvents()
-                $zipToUse = $localZip
-            }
-            else {
-                $lblModal.Text = "Aguarde, baixando do reposit$([char]0x00F3)rio GitHub..."
-                [System.Windows.Forms.Application]::DoEvents()
-
-                $zipToUse = Join-Path $env:TEMP "Diag-GPU_Repo.zip"
-                $repoUrl = ("https://" + "raw." + "githubusercontent.com" + "/marllonferreira/CLI-Master-Win/main/tools/Diag-GPU.zip")
-
-                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-                Invoke-WebRequest -Uri $repoUrl -OutFile $zipToUse -UseBasicParsing -ErrorAction Stop
-                $isTemp = $true
+            $cachedExe = Get-ChildItem -Path $extractDir -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($cachedExe) {
+                $lblStatus6.Text = "Abrindo GPU-Z..."
+                Start-Process -FilePath $cachedExe.FullName
+                return
             }
 
-            $lblModal.Text = "Aguarde, descompactando arquivos..."
+            $btnGpuZ6.Enabled = $false
+            $ownerForm = $pnlHwGpu.FindForm()
+
+            $modal = New-Object System.Windows.Forms.Form
+            $modal.Text = "Carregando Ferramenta"
+            $modal.Size = New-Object System.Drawing.Size(400, 135)
+            $modal.FormBorderStyle = "FixedDialog"
+            $modal.ControlBox = $false
+            $modal.StartPosition = "Manual"; if ($ownerForm) { $modal.Location = New-Object System.Drawing.Point(($ownerForm.Location.X + [int](($ownerForm.Width - $modal.Width) / 2)), ($ownerForm.Location.Y + [int](($ownerForm.Height - $modal.Height) / 2))) } else { $modal.StartPosition = "CenterScreen" }
+            $modal.BackColor = $bgCard
+            $modal.TopMost = $true
+            $modal.Add_HandleCreated({
+                    if ($isDark) {
+                        try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($modal.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
+                    }
+                })
+            $modal.Add_Paint({
+                    param($s, $e)
+                    $pen = New-Object System.Drawing.Pen($accent, 2)
+                    $e.Graphics.DrawRectangle($pen, 1, 1, ($s.ClientSize.Width - 3), ($s.ClientSize.Height - 3))
+                    $pen.Dispose()
+                })
+
+            $lblModal = New-Object System.Windows.Forms.Label
+            $lblModal.Text = "Aguarde, preparando o GPU-Z..."
+            $lblModal.Font = $fontSec
+            $lblModal.ForeColor = $fgText
+            $lblModal.Location = New-Object System.Drawing.Point(20, 20)
+            $lblModal.Size = New-Object System.Drawing.Size(350, 24)
+            $modal.Controls.Add($lblModal)
+
+            $pbModal = New-Object System.Windows.Forms.ProgressBar
+            $pbModal.Style = "Marquee"
+            $pbModal.MarqueeAnimationSpeed = 25
+            $pbModal.Location = New-Object System.Drawing.Point(20, 54)
+            $pbModal.Size = New-Object System.Drawing.Size(345, 20)
+            $modal.Controls.Add($pbModal)
+
+            if ($ownerForm) { $modal.Show($ownerForm) } else { $modal.Show() }
             [System.Windows.Forms.Application]::DoEvents()
 
-            if (-not (Test-Path -LiteralPath $extractDir)) {
-                New-Item -Path $extractDir -ItemType Directory -Force | Out-Null
-            }
+            try {
+                $baseDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
+                $localZip = Join-Path $baseDir "tools\Diag-GPU.zip"
+                $zipToUse = $null
+                $isTemp = $false
 
-            Expand-Archive -Path $zipToUse -DestinationPath $extractDir -Force
-            if ($isTemp -and (Test-Path -LiteralPath $zipToUse)) {
-                Remove-Item -LiteralPath $zipToUse -Force -ErrorAction SilentlyContinue
-            }
+                if (Test-Path -LiteralPath $localZip) {
+                    $lblModal.Text = "Aguarde, extraindo pacote local (tools)..."
+                    [System.Windows.Forms.Application]::DoEvents()
+                    $zipToUse = $localZip
+                }
+                else {
+                    $lblModal.Text = "Aguarde, baixando do reposit$([char]0x00F3)rio GitHub..."
+                    [System.Windows.Forms.Application]::DoEvents()
 
-            $foundExe = Get-ChildItem -Path $extractDir -Filter $exeName -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $foundExe) {
-                $foundExe = Get-ChildItem -Path $extractDir -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            }
-            $modal.Close()
-            $modal.Dispose()
+                    $zipToUse = Join-Path $env:TEMP "Diag-GPU_Repo.zip"
+                    $repoUrl = ("https://" + "raw." + "githubusercontent.com" + "/marllonferreira/CLI-Master-Win/main/tools/Diag-GPU.zip")
 
-            if ($foundExe) {
-                $lblStatus6.Text = "GPU-Z iniciado com sucesso."
-                Start-Process -FilePath $foundExe.FullName
+                    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                    Invoke-WebRequest -Uri $repoUrl -OutFile $zipToUse -UseBasicParsing -ErrorAction Stop
+                    $isTemp = $true
+                }
+
+                $lblModal.Text = "Aguarde, descompactando arquivos..."
+                [System.Windows.Forms.Application]::DoEvents()
+
+                if (-not (Test-Path -LiteralPath $extractDir)) {
+                    New-Item -Path $extractDir -ItemType Directory -Force | Out-Null
+                }
+
+                Expand-Archive -Path $zipToUse -DestinationPath $extractDir -Force
+                if ($isTemp -and (Test-Path -LiteralPath $zipToUse)) {
+                    Remove-Item -LiteralPath $zipToUse -Force -ErrorAction SilentlyContinue
+                }
+
+                $foundExe = Get-ChildItem -Path $extractDir -Filter $exeName -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                if (-not $foundExe) {
+                    $foundExe = Get-ChildItem -Path $extractDir -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                }
+                $modal.Close()
+                $modal.Dispose()
+
+                if ($foundExe) {
+                    $lblStatus6.Text = "GPU-Z iniciado com sucesso."
+                    Start-Process -FilePath $foundExe.FullName
+                }
+                else {
+                    throw "Execut$([char]0x00E1)vel $exeName n$([char]0x00E3)o encontrado dentro de tools\Diag-GPU.zip."
+                }
             }
-            else {
-                throw "Execut$([char]0x00E1)vel $exeName n$([char]0x00E3)o encontrado dentro de tools\Diag-GPU.zip."
+            catch {
+                if ($modal -and -not $modal.IsDisposed) { $modal.Close(); $modal.Dispose() }
+                $lblStatus6.Text = "Falha ao abrir GPU-Z."
+                $null = Show-ThemedMessageBox -Message "N$([char]0x00E3)o foi poss$([char]0x00ED)vel iniciar o GPU-Z.`n`nDetalhe: $($_.Exception.Message)" -Title "GPU-Z" -Buttons "OK" -Icon "Warning" -Owner $form -IsDark $isDark
             }
-        }
-        catch {
-            if ($modal -and -not $modal.IsDisposed) { $modal.Close(); $modal.Dispose() }
-            $lblStatus6.Text = "Falha ao abrir GPU-Z."
-            $null = Show-ThemedMessageBox -Message "N$([char]0x00E3)o foi poss$([char]0x00ED)vel iniciar o GPU-Z.`n`nDetalhe: $($_.Exception.Message)" -Title "GPU-Z" -Buttons "OK" -Icon "Warning" -Owner $form -IsDark $isDark
-        }
-        finally {
-            $btnGpuZ6.Enabled = $true
-        }
-    })
+            finally {
+                $btnGpuZ6.Enabled = $true
+            }
+        })
 
     # --- SUB-ABA 5: DISCOS (NVMe / SATA / FIRMWARE / SMART) ---
     $lblDiskLive6 = New-Object System.Windows.Forms.Label
@@ -6021,10 +7228,10 @@ finally {
             $modal.BackColor = $bgCard
             $modal.TopMost = $true
             $modal.Add_HandleCreated({
-                if ($isDark) {
-                    try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($modal.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
-                }
-            })
+                    if ($isDark) {
+                        try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($modal.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {}
+                    }
+                })
             $lblModal = New-Object System.Windows.Forms.Label
             $lblModal.Text = "Aguarde, preparando o CrystalDiskInfo..."
             $lblModal.Font = $fontSec
@@ -6105,7 +7312,391 @@ finally {
         })
 
 
-    # --- SUB-ABA 6: SENSORES & ESTRESSE DE CPU ---
+    # --- SUB-ABA 6: BATERIA (CONDICIONAL PARA NOTEBOOKS) ---
+    $lblBatLive6 = New-Object System.Windows.Forms.Label
+    $lblBatLive6.Text = "Tempo Real Bateria: Carga -- %  |  Estado: --  |  Tens$([char]0x00E3)o: -- V  |  Pot$([char]0x00EA)ncia: -- W"
+    $lblBatLive6.Font = $fontSec; $lblBatLive6.ForeColor = $accentOk
+    $lblBatLive6.Location = New-Object System.Drawing.Point(18, 14); $lblBatLive6.Size = New-Object System.Drawing.Size(836, 22)
+    $pnlHwBat.Controls.Add($lblBatLive6)
+
+    $txtHwBat = New-Object System.Windows.Forms.TextBox
+    $txtHwBat.Multiline = $true; $txtHwBat.ReadOnly = $true; $txtHwBat.BorderStyle = "None"; $txtHwBat.ScrollBars = "None"; $txtHwBat.TabStop = $false
+    $txtHwBat.BackColor = $bgCard; $txtHwBat.ForeColor = $fgText; $txtHwBat.Font = $fontMono
+    $txtHwBat.Location = New-Object System.Drawing.Point(18, 46); $txtHwBat.Size = New-Object System.Drawing.Size(836, 350)
+    $txtHwBat.Text = "Carregando informa$([char]0x00E7)$([char]0x00F5)es da bateria..."
+    $pnlHwBat.Controls.Add($txtHwBat)
+
+    $btnBatReport6 = New-Object System.Windows.Forms.Button
+    $btnBatReport6.Text = "Gerar Relat$([char]0x00F3)rio Completo (HTML)"
+    $btnBatReport6.Font = $fontSec
+    $btnBatReport6.FlatStyle = "Flat"
+    $btnBatReport6.FlatAppearance.BorderSize = 1
+    $btnBatReport6.FlatAppearance.BorderColor = $borderCol
+    $btnBatReport6.BackColor = $bgInput
+    $btnBatReport6.ForeColor = $fgText
+    $btnBatReport6.Location = New-Object System.Drawing.Point(18, 408)
+    $btnBatReport6.Size = New-Object System.Drawing.Size(320, 32)
+    $pnlHwBat.Controls.Add($btnBatReport6)
+    $script:GuiToolTip.SetToolTip($btnBatReport6, "Gera e abre o relat$([char]0x00F3)rio HTML oficial de sa$([char]0x00FA)de da bateria do Windows (powercfg /batteryreport).")
+
+    $btnBatReport6.Add_Click({
+            try {
+                $repPath = Join-Path $env:TEMP "CLI-Master-BatteryReport.html"
+                if (Test-Path -LiteralPath $repPath) { Remove-Item -LiteralPath $repPath -Force -ErrorAction SilentlyContinue }
+                $lblStatus6.Text = "Gerando relat$([char]0x00F3)rio completo da bateria..."
+                [System.Windows.Forms.Application]::DoEvents()
+                $null = & powercfg /batteryreport /output "$repPath" 2>&1
+                if (Test-Path -LiteralPath $repPath) {
+                    try {
+                        $html = [System.IO.File]::ReadAllText($repPath, [System.Text.Encoding]::UTF8)
+                        $html = $html -replace 'lang="en-US"', 'lang="pt-BR"'
+                        $html = $html -replace '<title>\s*Battery report\s*</title>', "<title>Relat$([char]0x00F3)rio de Bateria - CLI Master Win</title>"
+                        $dict = @(
+                            @('Battery report', "Relat$([char]0x00F3)rio de Sa$([char]0x00FA)de da Bateria"),
+                            @('Installed batteries', 'Baterias Instaladas'),
+                            @('Information about each currently installed battery', "Informa$([char]0x00E7)$([char]0x00F5)es de cada bateria instalada atualmente no computador"),
+                            @('Recent usage', 'Uso Recente'),
+                            @('Power states over the last 3 days', "Estados de energia nos $([char]0x00FA)ltimos 3 dias"),
+                            @('Battery usage', 'Uso na Bateria'),
+                            @('Battery drains over the last 3 days', "Descargas da bateria nos $([char]0x00FA)ltimos 3 dias"),
+                            @('Usage history', "Hist$([char]0x00F3)rico de Uso"),
+                            @('History of system usage on AC and battery', "Hist$([char]0x00F3)rico de uso do sistema na tomada (AC) e na bateria"),
+                            @('Battery capacity history', "Hist$([char]0x00F3)rico de Capacidade da Bateria"),
+                            @('Charge capacity history of the system''s batteries', "Evolu$([char]0x00E7)$([char]0x00E3)o da capacidade de carga ao longo do tempo (desgaste)"),
+                            @('Battery life estimates', "Estimativa de Dura$([char]0x00E7)$([char]0x00E3)o da Bateria"),
+                            @('Battery life estimates based on observed drains', "Estimativa de autonomia com base no uso real observado"),
+                            @('COMPUTER NAME', 'COMPUTADOR'),
+                            @('SYSTEM PRODUCT NAME', 'MODELO DO SISTEMA'),
+                            @('OS BUILD', "VERS$([char]0x00C3)O DO WINDOWS"),
+                            @('PLATFORM ROLE', 'TIPO DE EQUIPAMENTO'),
+                            @('CONNECTED STANDBY', 'ESPERA CONECTADA'),
+                            @('REPORT TIME', "DATA DO RELAT$([char]0x00D3)RIO"),
+                            @('DESIGN CAPACITY', "CAPACIDADE DE F$([char]0x00C1)BRICA"),
+                            @('FULL CHARGE CAPACITY', "CAPACIDADE M$([char]0x00C1)XIMA ATUAL"),
+                            @('CYCLE COUNT', 'CICLOS DE CARGA'),
+                            @('SERIAL NUMBER', "N$([char]0x00DA)MERO DE S$([char]0x00C9)RIE"),
+                            @('MANUFACTURER', 'FABRICANTE'),
+                            @('CHEMISTRY', "QU$([char]0x00CD)MICA"),
+                            @('START TIME', "IN$([char]0x00CD)CIO"),
+                            @('STATE', 'ESTADO'),
+                            @('SOURCE', 'FONTE'),
+                            @('CAPACITY REMAINING', 'CARGA RESTANTE'),
+                            @('ENERGY DRAINED', 'ENERGIA CONSUMIDA'),
+                            @('DURATION', "DURA$([char]0x00C7)$([char]0x00C3)O"),
+                            @('PERIOD', "PER$([char]0x00CD)ODO"),
+                            @('BATTERY DURATION', 'TEMPO NA BATERIA'),
+                            @('AC DURATION', 'TEMPO NA TOMADA (AC)'),
+                            @('AT FULL CHARGE', 'COM CARGA TOTAL (ATUAL)'),
+                            @('AT DESIGN CAPACITY', "COMO NOVA (F$([char]0x00C1)BRICA)"),
+                            @('Since OS install', "Desde a instala$([char]0x00E7)$([char]0x00E3)o"),
+                            @('Current estimate of battery life based on all observed drains since OS install', "Estimativa atual de dura$([char]0x00E7)$([char]0x00E3)o com base em todo o uso registrado"),
+                            @('Not supported', "N$([char]0x00E3)o suportado"),
+                            @('Supported', 'Suportado'),
+                            @('Report generated', "Relat$([char]0x00F3)rio gerado"),
+                            @('Active', 'Em uso'),
+                            @('Suspended', 'Suspenso'),
+                            @('Connected standby', 'Espera conectada'),
+                            @('Battery', 'Bateria')
+                        )
+                        foreach ($pair in $dict) {
+                            $html = [regex]::Replace($html, "(?<=>|\s|^)$([regex]::Escape($pair[0]))(?=<|\s|\r|\n|:|$)", $pair[1])
+                        }
+                        [System.IO.File]::WriteAllText($repPath, $html, (New-Object System.Text.UTF8Encoding($true)))
+                    }
+                    catch {}
+                    Start-Process -FilePath $repPath
+                    $lblStatus6.Text = "Relat$([char]0x00F3)rio HTML da bateria aberto em PT-BR."
+                }
+                else {
+                    $lblStatus6.Text = "N$([char]0x00E3)o foi poss$([char]0x00ED)vel gerar o relat$([char]0x00F3)rio da bateria."
+                }
+            }
+            catch {
+                $lblStatus6.Text = "Erro ao gerar relat$([char]0x00F3)rio da bateria: $($_.Exception.Message)"
+            }
+        })
+
+    # --- SUB-ABA: REDE (NATIVA NETADAPTER / NETTCPIP) ---
+    $lblNetLive6 = New-Object System.Windows.Forms.Label
+    $lblNetLive6.Text = "Rede: Clique em 'Rede' ou 'Atualizar Hardware' para ler o adaptador ativo."
+    $lblNetLive6.Font = $fontSec; $lblNetLive6.ForeColor = $accentOk
+    $lblNetLive6.Location = New-Object System.Drawing.Point(18, 14); $lblNetLive6.Size = New-Object System.Drawing.Size(836, 22)
+    $pnlHwNet.Controls.Add($lblNetLive6)
+
+    $lblNetSel6 = New-Object System.Windows.Forms.Label
+    $lblNetSel6.Text = "Adaptador Ativo:"; $lblNetSel6.Font = $fontSec; $lblNetSel6.ForeColor = $fgText
+    $lblNetSel6.Location = New-Object System.Drawing.Point(18, 46); $lblNetSel6.AutoSize = $true
+    $pnlHwNet.Controls.Add($lblNetSel6)
+
+    $cmbNetAd6 = New-StyledComboBox -X 148 -Y 42 -Width 440 -Height 26 -BgInput $bgInput -FgText $fgText -BorderColor $borderCol -Accent $accent
+    $pnlHwNet.Controls.Add($cmbNetAd6.Control)
+    $lblNetSel6.Visible = $false
+    $cmbNetAd6.Control.Visible = $false
+
+    $txtHwNet = New-Object System.Windows.Forms.TextBox
+    $txtHwNet.Multiline = $true; $txtHwNet.ReadOnly = $true; $txtHwNet.BorderStyle = "None"; $txtHwNet.ScrollBars = "None"; $txtHwNet.TabStop = $false
+    $txtHwNet.BackColor = $bgCard; $txtHwNet.ForeColor = $fgText; $txtHwNet.Font = $fontMono
+    $txtHwNet.Location = New-Object System.Drawing.Point(18, 82); $txtHwNet.Size = New-Object System.Drawing.Size(836, 314)
+    $txtHwNet.Text = "Carregando diagn$([char]0x00F3)stico de rede..."
+    $pnlHwNet.Controls.Add($txtHwNet)
+
+    $btnNetAdapters6 = New-Object System.Windows.Forms.Button
+    $btnNetAdapters6.Text = "Adaptadores de Rede"
+    $btnNetAdapters6.Font = $fontSec; $btnNetAdapters6.FlatStyle = "Flat"
+    $btnNetAdapters6.BackColor = $bgInput; $btnNetAdapters6.ForeColor = $fgText; $btnNetAdapters6.FlatAppearance.BorderColor = $borderCol
+    $btnNetAdapters6.Location = New-Object System.Drawing.Point(18, 408); $btnNetAdapters6.Size = New-Object System.Drawing.Size(203, 34)
+    $pnlHwNet.Controls.Add($btnNetAdapters6)
+
+    $btnNetReset6 = New-Object System.Windows.Forms.Button
+    $btnNetReset6.Text = "Resetar Rede"
+    $btnNetReset6.Font = $fontSec; $btnNetReset6.FlatStyle = "Flat"
+    $btnNetReset6.BackColor = $bgInput; $btnNetReset6.ForeColor = $fgText; $btnNetReset6.FlatAppearance.BorderColor = $borderCol
+    $btnNetReset6.Location = New-Object System.Drawing.Point(229, 408); $btnNetReset6.Size = New-Object System.Drawing.Size(203, 34)
+    $pnlHwNet.Controls.Add($btnNetReset6)
+
+    $btnNetDnsFast6 = New-Object System.Windows.Forms.Button
+    $btnNetDnsFast6.Text = "DNS R$([char]0x00E1)pido (1.1/8.8)"
+    $btnNetDnsFast6.Font = $fontSec; $btnNetDnsFast6.FlatStyle = "Flat"
+    $btnNetDnsFast6.BackColor = $bgInput; $btnNetDnsFast6.ForeColor = $fgText; $btnNetDnsFast6.FlatAppearance.BorderColor = $borderCol
+    $btnNetDnsFast6.Location = New-Object System.Drawing.Point(440, 408); $btnNetDnsFast6.Size = New-Object System.Drawing.Size(203, 34)
+    $pnlHwNet.Controls.Add($btnNetDnsFast6)
+
+    $btnNetDnsDhcp6 = New-Object System.Windows.Forms.Button
+    $btnNetDnsDhcp6.Text = "DNS Autom. (DHCP)"
+    $btnNetDnsDhcp6.Font = $fontSec; $btnNetDnsDhcp6.FlatStyle = "Flat"
+    $btnNetDnsDhcp6.BackColor = $bgInput; $btnNetDnsDhcp6.ForeColor = $fgText; $btnNetDnsDhcp6.FlatAppearance.BorderColor = $borderCol
+    $btnNetDnsDhcp6.Location = New-Object System.Drawing.Point(651, 408); $btnNetDnsDhcp6.Size = New-Object System.Drawing.Size(203, 34)
+    $pnlHwNet.Controls.Add($btnNetDnsDhcp6)
+
+    $script:GuiToolTip.SetToolTip($btnNetAdapters6, "Abre a janela Conex$([char]0x00F5)es de Rede (ncpa.cpl) exibindo todos os adaptadores do computador (Win 10/11).")
+    $script:GuiToolTip.SetToolTip($btnNetReset6, "Limpa o cache DNS (ipconfig /flushdns) e redefine o cat$([char]0x00E1)logo Winsock (netsh winsock reset). Reinicie o PC ap$([char]0x00F3)s o reset.")
+    $script:GuiToolTip.SetToolTip($btnNetDnsFast6, "Define DNS Cloudflare (1.1.1.1) e Google (8.8.8.8) no adaptador ativo selecionado.")
+    $script:GuiToolTip.SetToolTip($btnNetDnsDhcp6, "Restaura os servidores DNS para obten$([char]0x00E7)$([char]0x00E3)o autom$([char]0x00E1)tica via roteador/DHCP.")
+
+    $btnNetAdapters6.Add_Click({
+            try {
+                Start-Process "ncpa.cpl" -ErrorAction Stop
+                $lblStatus6.Text = "Janela de Adaptadores de Rede aberta (ncpa.cpl)."
+            }
+            catch {
+                try {
+                    Start-Process "control.exe" -ArgumentList "netconnections" -ErrorAction Stop
+                    $lblStatus6.Text = "Janela de Conex$([char]0x00F5)es de Rede aberta."
+                }
+                catch {
+                    try {
+                        Start-Process "ms-settings:network" -ErrorAction Stop
+                        $lblStatus6.Text = "Configura$([char]0x00E7)$([char]0x00F5)es de Rede do Windows abertas."
+                    }
+                    catch {
+                        $lblStatus6.Text = "N$([char]0x00E3)o foi poss$([char]0x00ED)vel abrir os adaptadores de rede."
+                    }
+                }
+            }
+        })
+
+    $renderSelectedNetAdapter6 = {
+        if (-not $script:NetInfo6) { return }
+        $active = @($script:NetInfo6.Active)
+        $allPhys = @($script:NetInfo6.Physical)
+
+        $setNetDnsToggle = {
+            param([string]$Mode)
+            if ($Mode -eq "Fast") {
+                $btnNetDnsFast6.BackColor = $accent; $btnNetDnsFast6.ForeColor = [System.Drawing.Color]::White; $btnNetDnsFast6.FlatAppearance.BorderSize = 0
+                $btnNetDnsDhcp6.BackColor = $bgInput; $btnNetDnsDhcp6.ForeColor = $fgText; $btnNetDnsDhcp6.FlatAppearance.BorderSize = 1; $btnNetDnsDhcp6.FlatAppearance.BorderColor = $borderCol
+            }
+            elseif ($Mode -eq "DHCP") {
+                $btnNetDnsDhcp6.BackColor = $accent; $btnNetDnsDhcp6.ForeColor = [System.Drawing.Color]::White; $btnNetDnsDhcp6.FlatAppearance.BorderSize = 0
+                $btnNetDnsFast6.BackColor = $bgInput; $btnNetDnsFast6.ForeColor = $fgText; $btnNetDnsFast6.FlatAppearance.BorderSize = 1; $btnNetDnsFast6.FlatAppearance.BorderColor = $borderCol
+            }
+            else {
+                $btnNetDnsFast6.BackColor = $bgInput; $btnNetDnsFast6.ForeColor = $fgText; $btnNetDnsFast6.FlatAppearance.BorderSize = 1; $btnNetDnsFast6.FlatAppearance.BorderColor = $borderCol
+                $btnNetDnsDhcp6.BackColor = $bgInput; $btnNetDnsDhcp6.ForeColor = $fgText; $btnNetDnsDhcp6.FlatAppearance.BorderSize = 1; $btnNetDnsDhcp6.FlatAppearance.BorderColor = $borderCol
+            }
+        }
+
+        if ($active.Count -eq 0) {
+            $lblNetLive6.Text = "Rede: Desconectada (nenhum adaptador f$([char]0x00ED)sico ativo)"
+            $lblNetLive6.ForeColor = [System.Drawing.Color]::FromArgb(235, 175, 45)
+            $btnNetDnsFast6.Enabled = $false
+            $btnNetDnsDhcp6.Enabled = $false
+            & $setNetDnsToggle -Mode "None"
+            $lines = @(
+                "=== DIAGN$([char]0x00D3)STICO DE REDE ===",
+                "",
+                "Status: Nenhum adaptador f$([char]0x00ED)sico est$([char]0x00E1) conectado no momento.",
+                "Verifique o cabo de rede, a conex$([char]0x00E3)o Wi-Fi ou se o driver de rede est$([char]0x00E1) instalado.",
+                ""
+            )
+            $lines += ""
+            $lines += "=== TODOS OS ADAPTADORES F$([char]0x00CD)SICOS (CABO / WI-FI) ==="
+            $lines += ""
+            if ($allPhys.Count -gt 0) {
+                foreach ($ph in $allPhys) {
+                    $stPt = switch ($ph.Status) {
+                        "Disconnected" { "Desconectado" }
+                        "Disabled" { "Desativado" }
+                        "Not Present" { "Ausente" }
+                        default { $ph.Status }
+                    }
+                    $lines += ("  [DESCONECTADO]  {0} ({1})  |  Status: {2}" -f $ph.Name, $ph.ConnectionType, $stPt)
+                    $lines += ("                   Modelo: {0}" -f $ph.Description)
+                    $lines += ""
+                }
+            }
+            else {
+                $lines += "  Nenhum adaptador f$([char]0x00ED)sico detectado pelo Windows."
+            }
+            $txtHwNet.Text = ($lines -join "`r`n")
+            $script:LastNetReportText6 = $txtHwNet.Text
+            return
+        }
+
+        $idx = $cmbNetAd6.SelectedIndex
+        if ($idx -lt 0 -or $idx -ge $active.Count) { $idx = 0 }
+        $ad = $active[$idx]
+        $lblNetLive6.Text = "Link Ativo: $($ad.ConnectionType)  |  Velocidade: $($ad.LinkSpeed)  |  IPv4: $($ad.IPv4)  |  $($ad.DnsProfile)"
+        $lblNetLive6.ForeColor = $accentOk
+        $btnNetDnsFast6.Enabled = $true
+        $btnNetDnsDhcp6.Enabled = $true
+        & $setNetDnsToggle -Mode $ad.DnsMode
+
+        $lines = @(
+            "=== ADAPTADOR ATIVO SELECIONADO ===",
+            "",
+            "Adaptador           : $($ad.Name)",
+            "Modelo / Descri$([char]0x00E7)$([char]0x00E3)o : $($ad.Description)",
+            "Tipo de Conex$([char]0x00E3)o     : $($ad.ConnectionType)",
+            "Velocidade do Link  : $($ad.LinkSpeed)",
+            "Endere$([char]0x00E7)o IPv4       : $($ad.IPv4)",
+            "Gateway Padr$([char]0x00E3)o      : $($ad.Gateway)",
+            "Endere$([char]0x00E7)o MAC        : $($ad.MacAddress)",
+            "Modo do DNS         : $($ad.DnsProfile)",
+            "Servidores DNS      : $($ad.DnsServers)",
+            "",
+            "=== TODOS OS ADAPTADORES F$([char]0x00CD)SICOS (CABO / WI-FI) ==="
+        )
+        for ($pi = 0; $pi -lt $allPhys.Count; $pi++) {
+            $ph = $allPhys[$pi]
+            if ($pi -gt 0) { $lines += "" }
+            $tag = if ($ph.Status -eq "Up") { "[ATIVO]       " } else { "[DESCONECTADO]" }
+            $spd = if ($ph.Status -eq "Up") {
+                "Velocidade: $($ph.LinkSpeed)"
+            }
+            else {
+                $stPt = switch ($ph.Status) {
+                    "Disconnected" { "Desconectado" }
+                    "Disabled" { "Desativado" }
+                    "Not Present" { "Ausente" }
+                    default { $ph.Status }
+                }
+                "Status: $stPt"
+            }
+            $typeShort = if ($ph.ConnectionType -eq "Wi-Fi") { "Wi-Fi" } else { "Cabo" }
+            $nameDisplay = if ($ph.Name -ieq $typeShort) { $ph.Name } else { "$($ph.Name) [$typeShort]" }
+            $nameCol = $nameDisplay.PadRight(20)
+            $lines += "  $tag  $nameCol |  $spd"
+            $lines += "                  Modelo: $($ph.Description)"
+        }
+        $txtHwNet.Text = ($lines -join "`r`n")
+        $netMeas = [System.Windows.Forms.TextRenderer]::MeasureText($txtHwNet.Text, $fontMono, (New-Object System.Drawing.Size(820, 2000)), [System.Windows.Forms.TextFormatFlags]::WordBreak)
+        $txtHwNet.ScrollBars = if ($netMeas.Height -gt ($txtHwNet.Height - 4)) { "Vertical" } else { "None" }
+        $script:LastNetReportText6 = $txtHwNet.Text
+    }
+
+    $refreshNetwork6 = {
+        $lblStatus6.Text = "Lendo informa$([char]0x00E7)$([char]0x00F5)es de rede..."
+        [System.Windows.Forms.Application]::DoEvents()
+        $script:NetInfo6 = Get-NetworkDiagnosticsInfo
+        $active = @($script:NetInfo6.Active)
+        $cmbNetAd6.Items.Clear()
+        if ($active.Count -gt 1) {
+            foreach ($ad in $active) { [void]$cmbNetAd6.Items.Add($ad.DisplayLabel) }
+            $cmbNetAd6.SetIndex(0)
+            $lblNetSel6.Visible = $true
+            $cmbNetAd6.Control.Visible = $true
+            $txtHwNet.Location = New-Object System.Drawing.Point(18, 78)
+            $txtHwNet.Size = New-Object System.Drawing.Size(836, 318)
+        }
+        else {
+            if ($active.Count -eq 1) {
+                [void]$cmbNetAd6.Items.Add($active[0].DisplayLabel)
+                $cmbNetAd6.SetIndex(0)
+            }
+            $lblNetSel6.Visible = $false
+            $cmbNetAd6.Control.Visible = $false
+            $txtHwNet.Location = New-Object System.Drawing.Point(18, 46)
+            $txtHwNet.Size = New-Object System.Drawing.Size(836, 350)
+        }
+        & $renderSelectedNetAdapter6
+        $lblStatus6.Text = "Diagn$([char]0x00F3)stico de rede atualizado."
+    }
+
+    $cmbNetAd6.OnSelect({ & $renderSelectedNetAdapter6 })
+
+    $btnNetDnsFast6.Add_Click({
+            if (-not $script:NetInfo6 -or $script:NetInfo6.Active.Count -eq 0) { return }
+            $idx = $cmbNetAd6.SelectedIndex
+            if ($idx -lt 0 -or $idx -ge $script:NetInfo6.Active.Count) { $idx = 0 }
+            $ad = $script:NetInfo6.Active[$idx]
+            try {
+                Set-DnsClientServerAddress -InterfaceIndex $ad.InterfaceIndex -ServerAddresses @("1.1.1.1", "8.8.8.8") -ErrorAction Stop
+                & $refreshNetwork6
+                $lblStatus6.Text = "DNS R$([char]0x00E1)pido (1.1.1.1 / 8.8.8.8) aplicado em '$($ad.Name)'."
+            }
+            catch {
+                $null = Show-ThemedMessageBox -Message "Falha ao aplicar DNS em '$($ad.Name)': $($_.Exception.Message)" -Title "Erro de DNS" -Buttons "OK" -Icon "Error" -Owner $form -IsDark $isDark
+            }
+        })
+
+    $btnNetDnsDhcp6.Add_Click({
+            if (-not $script:NetInfo6 -or $script:NetInfo6.Active.Count -eq 0) { return }
+            $idx = $cmbNetAd6.SelectedIndex
+            if ($idx -lt 0 -or $idx -ge $script:NetInfo6.Active.Count) { $idx = 0 }
+            $ad = $script:NetInfo6.Active[$idx]
+            try {
+                Set-DnsClientServerAddress -InterfaceIndex $ad.InterfaceIndex -ResetServerAddresses -ErrorAction Stop
+                & $refreshNetwork6
+                $lblStatus6.Text = "DNS autom$([char]0x00E1)tico (DHCP) restaurado em '$($ad.Name)'."
+            }
+            catch {
+                $null = Show-ThemedMessageBox -Message "Falha ao restaurar DNS autom$([char]0x00E1)tico em '$($ad.Name)': $($_.Exception.Message)" -Title "Erro de DNS" -Buttons "OK" -Icon "Error" -Owner $form -IsDark $isDark
+            }
+        })
+
+    $btnNetReset6.Add_Click({
+            $ans = Show-ThemedMessageBox -Message "Esta a$([char]0x00E7)$([char]0x00E3)o limpa o cache DNS (FlushDNS) e redefine o cat$([char]0x00E1)logo Winsock.`n`nDeseja continuar?" -Title "Resetar Rede" -Buttons "YesNo" -Icon "Question" -Owner $form -IsDark $isDark
+            if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+            $btnNetReset6.Enabled = $false
+            $lblStatus6.Text = "Executando FlushDNS e reset do Winsock..."
+            [System.Windows.Forms.Application]::DoEvents()
+            try {
+                $rsNet = [runspacefactory]::CreateRunspace(); $rsNet.Open()
+                $psNet = [powershell]::Create(); $psNet.Runspace = $rsNet
+                [void]$psNet.AddScript({
+                        $null = ipconfig /flushdns 2>&1
+                        $null = netsh winsock reset 2>&1
+                    })
+                $arNet = $psNet.BeginInvoke()
+                while (-not $arNet.IsCompleted) {
+                    [System.Windows.Forms.Application]::DoEvents()
+                    Start-Sleep -Milliseconds 100
+                }
+                try { $null = $psNet.EndInvoke($arNet) } catch {}
+                try { $psNet.Dispose(); $rsNet.Close(); $rsNet.Dispose() } catch {}
+                $lblStatus6.Text = "Rede redefinida! Reinicie o computador para concluir o reset do Winsock."
+                $null = Show-ThemedMessageBox -Message "FlushDNS e reset do Winsock conclu$([char]0x00ED)dos com sucesso!`n`nRecomenda-se reiniciar o computador para aplicar completamente a redefini$([char]0x00E7)$([char]0x00E3)o do Winsock." -Title "Resetar Rede" -Buttons "OK" -Icon "Information" -Owner $form -IsDark $isDark
+            }
+            catch {
+                $lblStatus6.Text = "Erro ao resetar rede: $($_.Exception.Message)"
+            }
+            finally {
+                $btnNetReset6.Enabled = $true
+            }
+        })
+
+    # --- SUB-ABA 7: SENSORES & ESTRESSE DE CPU (AREA DE TESTE) ---
     $pnlSensCard6 = New-Object System.Windows.Forms.Panel
     $pnlSensCard6.Location = New-Object System.Drawing.Point(0, 0); $pnlSensCard6.Size = New-Object System.Drawing.Size(872, 232); $pnlSensCard6.BackColor = $bgCard
     $pnlHwStress.Controls.Add($pnlSensCard6)
@@ -6148,24 +7739,31 @@ finally {
     $txtSensors6.Location = New-Object System.Drawing.Point(14, 82); $txtSensors6.Size = New-Object System.Drawing.Size(844, 136)
     $pnlSensCard6.Controls.Add($txtSensors6)
 
-    # Card Estresse de CPU
+    # Card Estresse de CPU (compactado para abrir espaco aos Perifericos)
     $pnlStressCard6 = New-Object System.Windows.Forms.Panel
-    $pnlStressCard6.Location = New-Object System.Drawing.Point(0, 240); $pnlStressCard6.Size = New-Object System.Drawing.Size(872, 222); $pnlStressCard6.BackColor = $bgCard
+    $pnlStressCard6.Location = New-Object System.Drawing.Point(0, 240); $pnlStressCard6.Size = New-Object System.Drawing.Size(872, 140); $pnlStressCard6.BackColor = $bgCard
     $pnlHwStress.Controls.Add($pnlStressCard6)
 
     $lblStressTitle6 = New-Object System.Windows.Forms.Label
     $lblStressTitle6.Text = "Teste de Estresse de CPU"
     $lblStressTitle6.Font = $fontSec; $lblStressTitle6.ForeColor = $fgText
-    $lblStressTitle6.Location = New-Object System.Drawing.Point(14, 12); $lblStressTitle6.AutoSize = $true
+    $lblStressTitle6.Location = New-Object System.Drawing.Point(14, 10); $lblStressTitle6.AutoSize = $true
     $pnlStressCard6.Controls.Add($lblStressTitle6)
+
+    $lblStressWarn6 = New-Object System.Windows.Forms.Label
+    $lblStressWarn6.Text = "Dica: 'Multi-Thread (100%)' testa cooler/temperatura | 'Single-Thread' valida pico de clock."
+    $lblStressWarn6.ForeColor = $fgMuted
+    $lblStressWarn6.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+    $lblStressWarn6.Location = New-Object System.Drawing.Point(210, 10); $lblStressWarn6.Size = New-Object System.Drawing.Size(648, 20)
+    $pnlStressCard6.Controls.Add($lblStressWarn6)
 
     $lblStressMode6 = New-Object System.Windows.Forms.Label
     $lblStressMode6.Text = "Modo de Estresse:"
     $lblStressMode6.Font = $fontSec; $lblStressMode6.ForeColor = $fgText
-    $lblStressMode6.Location = New-Object System.Drawing.Point(14, 48); $lblStressMode6.AutoSize = $true
+    $lblStressMode6.Location = New-Object System.Drawing.Point(14, 46); $lblStressMode6.AutoSize = $true
     $pnlStressCard6.Controls.Add($lblStressMode6)
 
-    $cmbStressMode6 = New-StyledComboBox -X 152 -Y 44 -Width 310 -Height 26 -BgInput $bgInput -FgText $fgText -BorderColor $borderCol -Accent $accent
+    $cmbStressMode6 = New-StyledComboBox -X 152 -Y 42 -Width 310 -Height 26 -BgInput $bgInput -FgText $fgText -BorderColor $borderCol -Accent $accent
     $cmbStressMode6.AddItems(@(
             "Multi-Thread (100% - Todos os N$([char]0x00FA)cleos)",
             "Multi-Thread (50% - Carga Moderada)",
@@ -6177,33 +7775,70 @@ finally {
     $chkThermalLimit6 = New-Object System.Windows.Forms.CheckBox
     $chkThermalLimit6.Text = "Trava t$([char]0x00E9)rmica autom$([char]0x00E1)tica: parar se CPU atingir 92 $([char]0x00B0)C"
     $chkThermalLimit6.ForeColor = $fgText; $chkThermalLimit6.Checked = $true
-    $chkThermalLimit6.Location = New-Object System.Drawing.Point(484, 47); $chkThermalLimit6.AutoSize = $true
+    $chkThermalLimit6.Location = New-Object System.Drawing.Point(484, 45); $chkThermalLimit6.AutoSize = $true
     $pnlStressCard6.Controls.Add($chkThermalLimit6)
 
     $btnStressStart6 = New-Object System.Windows.Forms.Button
     $btnStressStart6.Text = "Iniciar Estresse CPU"; $btnStressStart6.BackColor = $accent; $btnStressStart6.ForeColor = [System.Drawing.Color]::White
     $btnStressStart6.Font = $fontSec; $btnStressStart6.FlatStyle = "Flat"; $btnStressStart6.FlatAppearance.BorderSize = 0
-    $btnStressStart6.Location = New-Object System.Drawing.Point(14, 92); $btnStressStart6.Size = New-Object System.Drawing.Size(210, 40)
+    $btnStressStart6.Location = New-Object System.Drawing.Point(14, 84); $btnStressStart6.Size = New-Object System.Drawing.Size(210, 38)
     $pnlStressCard6.Controls.Add($btnStressStart6)
 
     $btnStressStop6 = New-Object System.Windows.Forms.Button
     $btnStressStop6.Text = "Parar Estresse"; $btnStressStop6.BackColor = $bgInput; $btnStressStop6.ForeColor = $fgMuted
     $btnStressStop6.Font = $fontSec; $btnStressStop6.FlatStyle = "Flat"; $btnStressStop6.FlatAppearance.BorderSize = 1; $btnStressStop6.FlatAppearance.BorderColor = $borderCol
-    $btnStressStop6.Location = New-Object System.Drawing.Point(236, 92); $btnStressStop6.Size = New-Object System.Drawing.Size(170, 40)
+    $btnStressStop6.Location = New-Object System.Drawing.Point(236, 84); $btnStressStop6.Size = New-Object System.Drawing.Size(170, 38)
     $btnStressStop6.Enabled = $false
     $pnlStressCard6.Controls.Add($btnStressStop6)
 
     $lblStressTimer6 = New-Object System.Windows.Forms.Label
     $lblStressTimer6.Text = "Tempo: 00:00  |  Estado: Parado"
     $lblStressTimer6.Font = $fontSec; $lblStressTimer6.ForeColor = $fgMuted
-    $lblStressTimer6.Location = New-Object System.Drawing.Point(424, 102); $lblStressTimer6.Size = New-Object System.Drawing.Size(434, 22)
+    $lblStressTimer6.Location = New-Object System.Drawing.Point(424, 93); $lblStressTimer6.Size = New-Object System.Drawing.Size(434, 22)
     $pnlStressCard6.Controls.Add($lblStressTimer6)
 
-    $lblStressWarn6 = New-Object System.Windows.Forms.Label
-    $lblStressWarn6.Text = "Dica de bancada: Use 'Multi-Thread (100%)' para testar aquecimento e cooler, ou 'Single-Thread' para validar pico de clock por n$([char]0x00FA)cleo."
-    $lblStressWarn6.ForeColor = $fgMuted
-    $lblStressWarn6.Location = New-Object System.Drawing.Point(14, 152); $lblStressWarn6.Size = New-Object System.Drawing.Size(844, 48)
-    $pnlStressCard6.Controls.Add($lblStressWarn6)
+    # Card Testes Rapidos de Perifericos
+    $pnlPeriphCard6 = New-Object System.Windows.Forms.Panel
+    $pnlPeriphCard6.Location = New-Object System.Drawing.Point(0, 388); $pnlPeriphCard6.Size = New-Object System.Drawing.Size(872, 74); $pnlPeriphCard6.BackColor = $bgCard
+    $pnlHwStress.Controls.Add($pnlPeriphCard6)
+
+    $lblPeriphTitle6 = New-Object System.Windows.Forms.Label
+    $lblPeriphTitle6.Text = "Testes R$([char]0x00E1)pidos de Perif$([char]0x00E9)ricos"
+    $lblPeriphTitle6.Font = $fontSec; $lblPeriphTitle6.ForeColor = $fgText
+    $lblPeriphTitle6.Location = New-Object System.Drawing.Point(14, 8); $lblPeriphTitle6.AutoSize = $true
+    $pnlPeriphCard6.Controls.Add($lblPeriphTitle6)
+
+    $btnTestKb6 = New-Object System.Windows.Forms.Button
+    $btnTestKb6.Text = "Testador de Teclado (ABNT2)"; $btnTestKb6.BackColor = $bgInput; $btnTestKb6.ForeColor = $fgText
+    $btnTestKb6.Font = $fontSec; $btnTestKb6.FlatStyle = "Flat"; $btnTestKb6.FlatAppearance.BorderColor = $borderCol
+    $btnTestKb6.Location = New-Object System.Drawing.Point(14, 32); $btnTestKb6.Size = New-Object System.Drawing.Size(274, 32)
+    $pnlPeriphCard6.Controls.Add($btnTestKb6)
+
+    $btnTestAudio6 = New-Object System.Windows.Forms.Button
+    $btnTestAudio6.Text = "Teste de $([char]0x00C1)udio (Est$([char]0x00E9)reo)"; $btnTestAudio6.BackColor = $bgInput; $btnTestAudio6.ForeColor = $fgText
+    $btnTestAudio6.Font = $fontSec; $btnTestAudio6.FlatStyle = "Flat"; $btnTestAudio6.FlatAppearance.BorderColor = $borderCol
+    $btnTestAudio6.Location = New-Object System.Drawing.Point(299, 32); $btnTestAudio6.Size = New-Object System.Drawing.Size(274, 32)
+    $pnlPeriphCard6.Controls.Add($btnTestAudio6)
+
+    $btnTestCam6 = New-Object System.Windows.Forms.Button
+    $btnTestCam6.Text = "Verificar Webcam e Driver"; $btnTestCam6.BackColor = $bgInput; $btnTestCam6.ForeColor = $fgText
+    $btnTestCam6.Font = $fontSec; $btnTestCam6.FlatStyle = "Flat"; $btnTestCam6.FlatAppearance.BorderColor = $borderCol
+    $btnTestCam6.Location = New-Object System.Drawing.Point(584, 32); $btnTestCam6.Size = New-Object System.Drawing.Size(274, 32)
+    $pnlPeriphCard6.Controls.Add($btnTestCam6)
+
+    $script:GuiToolTip.SetToolTip($btnTestKb6, "Abre um testador visual completo de teclado ABNT2 (com $([char]0x00C7), setas e NumPad).")
+    $script:GuiToolTip.SetToolTip($btnTestAudio6, "Abre o diagn$([char]0x00F3)stico ac$([char]0x00FA)stico est$([char]0x00E9)reo (varredura 180-5000 Hz e frequ$([char]0x00EA)ncias) 100% em mem$([char]0x00F3)ria.")
+    $script:GuiToolTip.SetToolTip($btnTestCam6, "Verifica modelo, status, driver e Hardware ID da webcam sem abrir v$([char]0x00ED)deo ao vivo.")
+
+    $btnTestKb6.Add_Click({
+            Show-KeyboardTesterModal -Owner $form -IsDark $isDark
+        })
+    $btnTestAudio6.Add_Click({
+            Show-AudioTesterModal -Owner $form -IsDark $isDark
+        })
+    $btnTestCam6.Add_Click({
+            Show-WebcamDiagnosticsModal -Owner $form -IsDark $isDark
+        })
 
     # Rodape Aba 6
     $btnExportHw6 = New-Object System.Windows.Forms.Button
@@ -6269,6 +7904,8 @@ finally {
 
     $switchHwSubTab = {
         param([int]$SubIdx)
+        if ($SubIdx -eq 7 -and -not $script:HasBattery6) { $SubIdx = 1 }
+        if ($SubIdx -eq 8 -and -not $script:ShowNetSubTab6) { $SubIdx = 1 }
         $script:CurrentHwSubTab = $SubIdx
         $pnlHwCpu.Visible = ($SubIdx -eq 1)
         $pnlHwBoard.Visible = ($SubIdx -eq 2)
@@ -6276,6 +7913,8 @@ finally {
         $pnlHwGpu.Visible = ($SubIdx -eq 4)
         $pnlHwDisk.Visible = ($SubIdx -eq 5)
         $pnlHwStress.Visible = ($SubIdx -eq 6)
+        $pnlHwBat.Visible = ($SubIdx -eq 7)
+        $pnlHwNet.Visible = ($SubIdx -eq 8)
 
         $pairs = @(
             @{ B = $btnHwCpu; I = 1 },
@@ -6283,11 +7922,16 @@ finally {
             @{ B = $btnHwMem; I = 3 },
             @{ B = $btnHwGpu; I = 4 },
             @{ B = $btnHwDisk; I = 5 },
-            @{ B = $btnHwStress; I = 6 }
+            @{ B = $btnHwStress; I = 6 },
+            @{ B = $btnHwBat; I = 7 },
+            @{ B = $btnHwNet; I = 8 }
         )
         foreach ($p in $pairs) {
             $p.B.BackColor = if ($SubIdx -eq $p.I) { $accent } else { $bgCard }
             $p.B.ForeColor = if ($SubIdx -eq $p.I) { [System.Drawing.Color]::White } else { $fgText }
+        }
+        if ($SubIdx -eq 8 -and -not $script:NetInfo6) {
+            & $refreshNetwork6
         }
     }
     $btnHwCpu.Add_Click({ & $switchHwSubTab -SubIdx 1 })
@@ -6295,7 +7939,10 @@ finally {
     $btnHwMem.Add_Click({ & $switchHwSubTab -SubIdx 3 })
     $btnHwGpu.Add_Click({ & $switchHwSubTab -SubIdx 4 })
     $btnHwDisk.Add_Click({ & $switchHwSubTab -SubIdx 5 })
+    $btnHwBat.Add_Click({ & $switchHwSubTab -SubIdx 7 })
+    $btnHwNet.Add_Click({ & $switchHwSubTab -SubIdx 8 })
     $btnHwStress.Add_Click({ & $switchHwSubTab -SubIdx 6 })
+    & $layoutHwSubTabs
     & $switchHwSubTab -SubIdx 1
 
     $renderSlotMem6 = {
@@ -6341,9 +7988,9 @@ finally {
 
         $archCleanTxt = switch -Regex ($inv.Cpu.Architecture) {
             "^(?i)AMD64$" { "x64 (64 bits)" }
-            "^(?i)x86$"   { "x86 (32 bits)" }
+            "^(?i)x86$" { "x86 (32 bits)" }
             "^(?i)ARM64$" { "ARM64 (64 bits)" }
-            default       { $inv.Cpu.Architecture }
+            default { $inv.Cpu.Architecture }
         }
 
         $l1Txt = if ($inv.Cpu.L1CacheKB -gt 0) { "$($inv.Cpu.L1CacheKB) KB" } else { "N/D" }
@@ -6423,7 +8070,8 @@ finally {
             $lblSensSrc6.Text = "Motor: $($script:SensorEngine6.Source)"
             $lblStatus6.Text = "Lendo sensores. Aguarde..."
             [System.Windows.Forms.Application]::DoEvents()
-        } else {
+        }
+        else {
 
             $lblSensSrc6.Text = "Motor: Indispon$([char]0x00ED)vel (offline/sem DLL)"
             $txtSensors6.Text = "Sensores avan$([char]0x00E7)ados indispon$([char]0x00ED)veis neste ambiente ($($script:SensorEngine6.Error)).`r`nO invent$([char]0x00E1)rio completo e o teste de estresse continuam funcionando."
@@ -6536,11 +8184,70 @@ finally {
             }
         }
 
+        if ($Scope -in @("All", "Battery")) {
+            if ($snap.HasBattery) {
+                if (-not $script:HasBattery6) {
+                    $script:HasBattery6 = $true
+                    & $layoutHwSubTabs
+                }
+                $bPctTxt = if ($null -ne $snap.BatteryChargePct) { "$($snap.BatteryChargePct) %" } else { "N/D" }
+                $bStTxt = if ($snap.BatteryState) { $snap.BatteryState } else { "Conectado" }
+                $bVoltTxt = if ($null -ne $snap.BatteryVoltageV) { "$($snap.BatteryVoltageV) V" } else { "N/D" }
+                $bRateTxt = if ($null -ne $snap.BatteryRateW) { "$($snap.BatteryRateW) W" } else { "N/D" }
+                $lblBatLive6.Text = "Tempo Real Bateria: Carga $bPctTxt  |  $bStTxt  |  Tens$([char]0x00E3)o: $bVoltTxt  |  Pot$([char]0x00EA)ncia: $bRateTxt"
+
+                $bDesTxt = if ($null -ne $snap.BatteryDesignedMWh) { "$($snap.BatteryDesignedMWh) mWh" } else { "N/D" }
+                $bFulTxt = if ($null -ne $snap.BatteryFullMWh) { "$($snap.BatteryFullMWh) mWh" } else { "N/D" }
+                $bRemTxt = if ($null -ne $snap.BatteryRemainMWh) { "$($snap.BatteryRemainMWh) mWh" } else { "N/D" }
+                $bCycTxt = if ($null -ne $snap.BatteryCycles) { "$($snap.BatteryCycles)" } else { "N/D" }
+                $bCurTxt = if ($null -ne $snap.BatteryCurrentA) { "$($snap.BatteryCurrentA) A" } else { "N/D" }
+                $bDegTxt = "N/D"
+                $bHealthTxt = "Indeterminada"
+                if ($null -ne $snap.BatteryDegradPct) {
+                    $bDegTxt = "$($snap.BatteryDegradPct) %"
+                    if ($snap.BatteryDegradPct -lt 20) {
+                        $bHealthTxt = "Boa (Saud$([char]0x00E1)vel)"
+                    }
+                    elseif ($snap.BatteryDegradPct -le 40) {
+                        $bHealthTxt = "Desgaste Moderado"
+                    }
+                    else {
+                        $bHealthTxt = "Troca Recomendada"
+                    }
+                }
+                $bModelTxt = if ($snap.BatteryName) { $snap.BatteryName } else { "Bateria do Sistema" }
+                $bLines = @(
+                    "=== SA$([char]0x00DA)DE E DESGASTE DA BATERIA ===",
+                    "",
+                    "Modelo / Nome           : $bModelTxt",
+                    "Estado Atual            : $bStTxt ($bPctTxt)",
+                    "Capacidade Projetada    : $bDesTxt (F$([char]0x00E1)brica)",
+                    "Capacidade M$([char]0x00E1)xima Atual : $bFulTxt",
+                    "Capacidade Restante     : $bRemTxt",
+                    "N$([char]0x00ED)vel de Desgaste       : $bDegTxt  [$bHealthTxt]",
+                    "Ciclos de Carga         : $bCycTxt",
+                    "Tens$([char]0x00E3)o / Corrente       : $bVoltTxt  |  $bCurTxt",
+                    "Taxa (Pot$([char]0x00EA)ncia)         : $bRateTxt",
+                    "",
+                    "Nota: Com o carregador conectado (AC), corrente e pot$([char]0x00EA)ncia podem ficar zeradas",
+                    "ou a tens$([char]0x00E3)o est$([char]0x00E1)vel. Para acompanhar esses valores variando em tempo real,",
+                    "desconecte da tomada e marque a op$([char]0x00E7)$([char]0x00E3)o 'Tempo Real' abaixo."
+                )
+                $newBatTxt = $bLines -join "`r`n"
+                if ($txtHwBat.Text -ne $newBatTxt) { $txtHwBat.Text = $newBatTxt }
+                $script:LastBatReportText6 = $newBatTxt
+            }
+            else {
+                $script:LastBatReportText6 = ""
+            }
+        }
+
         if ($script:SensorEngine6 -and $script:SensorEngine6.Available) {
             $tStr = if ($null -ne $snap.CpuTemp) { "$($snap.CpuTemp) $([char]0x00B0)C" } else { "N/D" }
             $uStr = if ($null -ne $snap.CpuLoadPct) {
                 if ($null -ne $snap.CpuUtilPct -and [math]::Abs($snap.CpuLoadPct - $snap.CpuUtilPct) -ge 0.2) { "$($snap.CpuLoadPct) % (Win: $($snap.CpuUtilPct) %)" } else { "$($snap.CpuLoadPct) %" }
-            } else { "-- %" }
+            }
+            else { "-- %" }
             $cStr = if ($null -ne $snap.CpuClockMHz) { "$($snap.CpuClockMHz) MHz" } else { "-- MHz" }
             $vStr = if ($null -ne $snap.CpuVoltage) { "$($snap.CpuVoltage) V" } else { "N/D" }
             $pStr = if ($null -ne $snap.CpuPowerW) { "$($snap.CpuPowerW) W" } else { "N/D" }
@@ -6649,6 +8356,7 @@ finally {
                         4 { "Gpu" }
                         5 { "Disk" }
                         6 { "All" }
+                        7 { "Battery" }
                         default { "None" }
                     }
                 }
@@ -6709,7 +8417,7 @@ finally {
             $lblStatus6.Text = "Estresse de CPU encerrado."
         })
 
-    $btnRefreshHw6.Add_Click({ $script:LastDiskSmartRead = $null; & $loadHardwareData6 })
+    $btnRefreshHw6.Add_Click({ $script:LastDiskSmartRead = $null; $script:NetInfo6 = $null; & $loadHardwareData6; if ($script:CurrentHwSubTab -eq 8) { & $refreshNetwork6 } })
 
     $btnExportHw6.Add_Click({
             if (-not $script:HwInitialized6) { & $loadHardwareData6 }
@@ -6717,7 +8425,7 @@ finally {
             $sfd.Filter = "Texto (*.txt)|*.txt"
             $sfd.FileName = "Relatorio-Hardware-$($env:COMPUTERNAME).txt"
             if ($sfd.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-                $rep = @(
+                $repParts = @(
                     "$($script:ToolName) v$($script:ToolVersion) - Relat$([char]0x00F3)rio de Hardware",
                     "Data: $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss') | M$([char]0x00E1)quina: $($env:COMPUTERNAME)",
                     "",
@@ -6725,11 +8433,26 @@ finally {
                     $txtHwBoard.Text, "",
                     $lblMemLive6.Text, $txtHwMem.Text, "",
                     $lblGpuLive6.Text, $txtHwGpu.Text, "",
-                    $txtHwDisk.Text, "",
-                    "=== SENSORES ===",
-                    "$($lblCpuTempLive6.Text) | $($lblCpuMaxLive6.Text) | $($lblCpuVoltLive6.Text)",
-                    $txtSensors6.Text
-                ) -join "`r`n"
+                    $txtHwDisk.Text, ""
+                )
+                if ($script:HasBattery6 -and -not [string]::IsNullOrWhiteSpace($script:LastBatReportText6)) {
+                    $repParts += "=== BATERIA ==="
+                    $repParts += $script:LastBatReportText6
+                    $repParts += ""
+                }
+                if (-not $script:NetInfo6) {
+                    $script:NetInfo6 = Get-NetworkDiagnosticsInfo
+                    & $renderSelectedNetAdapter6
+                }
+                if (-not [string]::IsNullOrWhiteSpace($script:LastNetReportText6)) {
+                    $repParts += "=== REDE ==="
+                    $repParts += $script:LastNetReportText6
+                    $repParts += ""
+                }
+                $repParts += "=== SENSORES ==="
+                $repParts += "$($lblCpuTempLive6.Text) | $($lblCpuMaxLive6.Text) | $($lblCpuVoltLive6.Text)"
+                $repParts += $txtSensors6.Text
+                $rep = $repParts -join "`r`n"
                 [System.IO.File]::WriteAllText($sfd.FileName, $rep, (New-Object System.Text.UTF8Encoding($true)))
                 $lblStatus6.Text = "Relat$([char]0x00F3)rio salvo em: $($sfd.FileName)"
             }
@@ -6885,35 +8608,41 @@ finally {
             $txtOut1.Text = "Clique em 'Carregar Lista de Drivers' ou acesse a aba Restaurar Drivers."
         })
     $form.Add_FormClosing({
-        if ($script:ActiveWuOrigState) {
-            try { Restore-WindowsUpdateState -OrigState $script:ActiveWuOrigState } catch {}
-            $script:ActiveWuOrigState = $null
-        }
-        $closeBox = New-Object System.Windows.Forms.Form
-        $closeBox.Text = "$($script:ToolName)"
-        $closeBox.Size = New-Object System.Drawing.Size(410, 115)
-        $closeBox.FormBorderStyle = "FixedDialog"
-        $closeBox.ControlBox = $false
-        $closeBox.StartPosition = "Manual"
-        $closeBox.Location = New-Object System.Drawing.Point(($form.Location.X + [int](($form.Width - 410) / 2)), ($form.Location.Y + [int](($form.Height - 115) / 2)))
-        $closeBox.BackColor = $bgCard
-        $closeBox.TopMost = $true
-        $closeBox.Add_HandleCreated({ if ($isDark) { try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($closeBox.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {} } })
-        $closeBox.Add_Paint({ param($s, $e); $pen = New-Object System.Drawing.Pen($accent, 2); $e.Graphics.DrawRectangle($pen, 1, 1, ($s.ClientSize.Width - 3), ($s.ClientSize.Height - 3)); $pen.Dispose() })
-        $lblClose = New-Object System.Windows.Forms.Label
-        $lblClose.Text = "Encerrando sensores e limpando arquivos tempor$([char]0x00E1)rios..."
-        $lblClose.Font = $fontSec; $lblClose.ForeColor = $fgText; $lblClose.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-        $lblClose.Location = New-Object System.Drawing.Point(15, 22); $lblClose.Size = New-Object System.Drawing.Size(375, 36)
-        $closeBox.Controls.Add($lblClose)
-        $closeBox.Show($form)
-        [System.Windows.Forms.Application]::DoEvents()
-        Start-Sleep -Milliseconds 1500
-    })
+            if ($script:ActiveWuOrigState) {
+                try { Restore-WindowsUpdateState -OrigState $script:ActiveWuOrigState } catch {}
+                $script:ActiveWuOrigState = $null
+            }
+            try {
+                $batHtmlTmp = Join-Path $env:TEMP "CLI-Master-BatteryReport.html"
+                if (Test-Path -LiteralPath $batHtmlTmp) { Remove-Item -LiteralPath $batHtmlTmp -Force -ErrorAction SilentlyContinue }
+            }
+            catch {}
+            $closeBox = New-Object System.Windows.Forms.Form
+            $closeBox.Text = "$($script:ToolName)"
+            $closeBox.Size = New-Object System.Drawing.Size(410, 115)
+            $closeBox.FormBorderStyle = "FixedDialog"
+            $closeBox.ControlBox = $false
+            $closeBox.StartPosition = "Manual"
+            $closeBox.Location = New-Object System.Drawing.Point(($form.Location.X + [int](($form.Width - 410) / 2)), ($form.Location.Y + [int](($form.Height - 115) / 2)))
+            $closeBox.BackColor = $bgCard
+            $closeBox.TopMost = $true
+            $closeBox.Add_HandleCreated({ if ($isDark) { try { $val = 1; [Win32Helper]::DwmSetWindowAttribute($closeBox.Handle, [Win32Helper]::DWMWA_USE_IMMERSIVE_DARK_MODE, [ref]$val, 4) | Out-Null } catch {} } })
+            $closeBox.Add_Paint({ param($s, $e); $pen = New-Object System.Drawing.Pen($accent, 2); $e.Graphics.DrawRectangle($pen, 1, 1, ($s.ClientSize.Width - 3), ($s.ClientSize.Height - 3)); $pen.Dispose() })
+            $lblClose = New-Object System.Windows.Forms.Label
+            $lblClose.Text = "Encerrando sensores e limpando arquivos tempor$([char]0x00E1)rios..."
+            $lblClose.Font = $fontSec; $lblClose.ForeColor = $fgText; $lblClose.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+            $lblClose.Location = New-Object System.Drawing.Point(15, 22); $lblClose.Size = New-Object System.Drawing.Size(375, 36)
+            $closeBox.Controls.Add($lblClose)
+            $closeBox.Show($form)
+            [System.Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 1500
+        })
 
     $form.Add_FormClosed({
             try { if ($sensorTimer6) { $sensorTimer6.Stop() } } catch {}
             try { if ($script:StressHandle6) { Stop-CpuStressWorkers -StressHandle $script:StressHandle6 } } catch {}
             try { if ($script:SensorEngine6 -and $script:SensorEngine6.Computer) { $script:SensorEngine6.Computer.Close() } } catch {}
+            try { if ($script:GuiToolTip) { $script:GuiToolTip.Dispose(); $script:GuiToolTip = $null } } catch {}
             if (-not $script:RestartGui) { [System.Environment]::Exit(0) }
         })
     [void]$form.ShowDialog()
