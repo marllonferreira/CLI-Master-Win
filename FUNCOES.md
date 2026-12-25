@@ -1,11 +1,11 @@
 # Manual Completo de Funções — CLI Master Win
 
-Este documento detalha todas as funcionalidades disponíveis nas **5 abas principais** do [CLI-Master-Win.ps1](CLI-Master-Win.ps1) (`v2.3.0`), servindo como guia de referência técnica para uso em bancada e criação de novos perfis modulares.
+Este documento detalha todas as funcionalidades disponíveis nas **5 abas principais** do [CLI-Master-Win.ps1](CLI-Master-Win.ps1) (`v2.4.0`), servindo como guia de referência técnica para uso em bancada e criação de novos perfis modulares.
 
 ---
 
 ## Visão Geral da Interface e Arquitetura
-- **Janela Principal (`920 x 744`)**: Interface WinForms nativa com borda contínua adaptável ao tema, cabeçalho com detecção de Sistema Operacional/Build/Arquitetura/Fabricante/Modelo, badge de privilégio (`Administrador [OK]`) e seletor de tema (**Automático**, **Escuro** e **Claro**).
+- **Janela Principal (`920 x 744`)**: Interface WinForms nativa com borda contínua adaptável ao tema, cabeçalho com detecção de Sistema Operacional/Build/Arquitetura/Fabricante/Modelo, badge de privilégio (`Administrador [OK]`) e seletor de tema (**Automático**, **Escuro** e **Claro** calibrado para alto contraste com bordas de `1px` em abas, sub-abas e cards).
 - **Modos de Execução**:
   - **Local**: Detecta `$PSCommandPath` e consome recursos locais (`scripts\`, `apps\`, `libs\`, `tools\`).
   - **Remoto (`irm ... | iex`)**: Exibe janela de carregamento adaptada ao tema ativo, carrega DLLs em memória via NuGet (com limpeza automática de temporários) e busca perfis `.ps1`, listas de apps e utilitários portáteis diretamente do repositório GitHub.
@@ -20,12 +20,12 @@ A gestão de drivers é unificada em uma única aba principal dividida em **3 su
 
 ### Sub-Aba 1: **Backup**
 - **Carregamento Sob Demanda e Assíncrono**: Botão **Carregar Lista de Drivers** que consulta os drivers de terceiros instalados no Windows via `Get-WindowsDriver -Online` usando Runspace em segundo plano (sem travar a interface).
-- **Filtro e Seleção**: Classificação automática por categoria (`Vídeo`, `Rede`, `Áudio`, `Bluetooth`, `Outros`) com botões **Marcar Todos** e **Desmarcar Todos** respeitando o filtro ativo.
+- **Filtro e Seleção**: Marca automaticamente os drivers de terceiros por padrão e permite filtrar por categoria (`Vídeo`, `Rede`, `Áudio`, `Bluetooth`, `Outros`), com botões **Marcar Todos** e **Desmarcar Todos** respeitando o filtro ativo.
 - **Destino e Opções na Mesma Linha**: Perfis de nome de pasta (`Detectar automaticamente`, `Windows 11`, `Windows 10`, `Personalizado...`), detecção automática de unidades (priorizando unidades diferentes de `C:\`) e checkboxes integrados na mesma linha do botão **Iniciar Backup** (*Abrir pasta ao concluir* e *Alertar backup na unidade C:*).
 - **Exportação Legível**: Proteção contra sobrescrita (*Atualizar/Sobrescrever*, *Criar nova pasta numerada `_2`* ou *Cancelar*), exportação direta para pastas legíveis (`<Categoria>_<Fabricante>_<Driver>`) e geração de `info-backup.txt` com atalhos para **Abrir Pasta** e **Ver Informações**.
 
 ### Sub-Aba 2: **Restaurar**
-- **Validação por `info-backup.txt`**: Aceita tanto a pasta raiz quanto a subpasta específica; caso haja múltiplos backups na raiz, orienta a selecionar a subpasta desejada.
+- **Validação por `info-backup.txt` e Alerta de Hardware**: Aceita tanto a pasta raiz quanto a subpasta única imediata contendo `info-backup.txt` (orientando a selecionar a subpasta caso haja múltiplos backups). Compara **Marca** e **Modelo** registrados no backup com o computador atual e exibe alerta de confirmação (**Hardware Diferente**) caso pertença a outro equipamento.
 - **Restauração Silenciosa em Lote ou Individual**: Filtro por categoria, seleção individual com destaque visual dinâmico no botão **Restaurar Selecionados**, e execução assíncrona via `pnputil.exe` em Runspace com barra de progresso e log detalhado para **Restaurar Tudo** ou **Restaurar Selecionados**.
 
 ### Sub-Aba 3: **Drivers Online** (Windows Update Controlado)
@@ -40,10 +40,10 @@ A gestão de drivers é unificada em uma única aba principal dividida em **3 su
   - Botões **Exportar Lista** (salva `.txt` com todos os drivers encontrados, metadados e Hardware IDs) e **Exportar Log** (salva `.txt` com o relatório completo da instalação e auditoria final).
 
 ---
-## 2. Aba **Otimização** (Perfis Modulares `.ps1` + Debloat Modular de Apps + MAS)
+## 2. Aba **Otimização** (Perfis Modulares `.ps1` com Seleção Múltipla + Debloat + MAS)
 
 > [!NOTE]
-> Controles de **Atalhos Rápidos**, **Windows Update**, **Windows Defender**, **Hibernação/Fast Startup/Restauração**, **UAC**, **Manutenção/Reparo (SFC/DISM)**, **Planos de Energia** e **Licença/Chaves do Windows** ficam dedicados na **[4. Aba Sistema](#4-aba-sistema)**.
+> Controles de **Atalhos Rápidos**, **Windows Update**, **Windows Defender**, **Ponto de Restauração**, **Boot/BIOS/WinRE**, **Impressão/Spooler**, **Contas de Usuários Locais**, **Plano de Energia**, **Limpeza Profunda/WinSxS**, **Manutenção/Reparo (SFC/DISM)**, **UAC**, **Hibernação/FastBoot** e **Licença/Chaves do Windows** ficam dedicados na **[4. Aba Sistema](#4-aba-sistema)**.
 
 ### Arquitetura Modular de Perfis (`scripts/*.ps1`)
 A aba Otimização lê dinamicamente os arquivos `.ps1` da pasta **`scripts/`**:
@@ -63,18 +63,19 @@ As duas listas de remoção de aplicativos são carregadas dinamicamente a parti
 ### Controles da Interface (Aba 2)
 1. **Barra Superior**:
    - **Buscar**: Filtra perfis em tempo real por título, nome do arquivo `.ps1` ou descrição.
-   - **Limpar Seleção**: Desmarca o perfil selecionado e limpa a busca (útil quando você deseja rodar apenas o Debloat de Apps ou o MAS).
+   - **Limpar Seleção**: Desmarca todos os perfis marcados, limpa a seleção de visualização e limpa a busca (útil quando você deseja rodar apenas o Debloat de Apps ou o MAS).
    - **Atualizar Lista**: Recarrega os perfis da pasta local ou do GitHub com aviso visual de carregamento.
    - **Indicador de Origem**: Exibe `Local (scripts)` ou `Remoto (GitHub)` com a contagem de perfis encontrados.
-2. **Lista Paginada & Painel de Detalhes**:
-   - Exibe **6 perfis por página** com navegação `< Anterior` / `Próxima >`.
-   - Ao clicar em um perfil, exibe o título completo, nome do arquivo, descrição e habilita o botão **Ver Código do Script...** (abre uma janela modal redimensionável com o código-fonte completo e botão **Copiar Código**).
-3. **Opções Inferiores & Ordem de Execução**:
-   - **Remover Apps Nativos Microsoft**: Checkbox + botão `Escolher Apps...` para seleção individual.
-   - **Remover Apps de Terceiros / OEM**: Checkbox + botão `Escolher Apps...` para seleção individual.
-   - **Executar MAS (Ativação Win/Office)**: Executa `irm https://get.activated.win | iex` **sempre após** o perfil `.ps1` e a remoção de apps.
+2. **Lista Paginada à Esquerda & Painel de Detalhes à Direita (Layout Lado a Lado)**:
+   - **À esquerda**: Exibe **8 perfis por página** com navegação `< Anterior` / `Próxima >`, **checkbox individual** em cada linha para marcar múltiplos scripts (inclusive entre páginas diferentes) e contador em tempo real (`X perfil(is) encontrado(s) | Y marcado(s)`).
+   - **À direita**: Card dedicado **Detalhes do Perfil** exibindo o título completo, o nome do arquivo `.ps1`, a descrição ampla e o botão **Ver Código do Script...** fixo na base (abre uma janela modal redimensionável com o código-fonte completo e botão **Copiar Código**).
+3. **Opções Inferiores, Limpeza Automática & Ordem de Execução**:
+   - **Criar ponto de restauração antes de executar**: Desmarcado por padrão; quando marcado, cria um único ponto de restauração (`CLI-Master-Win-Otimizacao`) antes de iniciar qualquer ação, ignorando a trava de 24h do Windows.
+   - **Remover Apps Nativos Microsoft**: Checkbox + botão `Escolher Apps...` para seleção individual (`47` pacotes).
+   - **Remover Apps de Terceiros / OEM**: Checkbox + botão `Escolher Apps...` para seleção individual (`27` pacotes).
+   - **Executar MAS (Ativação Win/Office)**: Executa `irm https://activated.win | iex` **sempre após** os perfis `.ps1` e a remoção de apps.
    - **Reiniciar Windows Explorer ao finalizar**: Desmarcado por padrão; quando marcado, reinicia o `explorer.exe` como última etapa antes do resumo final.
-   - **Executar no PowerShell**: Gera `%TEMP%\CLI-Master-Win-Otimizacao.ps1` injetando automaticamente as funções auxiliares do WinScript e abre uma nova janela dedicada (`powershell.exe -NoProfile -NoExit -ExecutionPolicy Bypass -File ...`) pausando no final para revisão do log.
+   - **Limpeza Automática de Scripts (`.ps1`) e Janela Ajustada**: Ao gerar `%TEMP%\CLI-Master-Win-Otimizacao.ps1`, o motor filtra automaticamente blocos internos conflitantes dos scripts exportados do WinScript (pontos de restauração duplicados, funções auxiliares repetidas e comandos de reinício prematuro do Explorer nos formatos antigo e novo) e abre a janela do PowerShell centralizada ocupando toda a altura útil da tela (do topo até acima da barra de tarefas), com histórico de `3.000` linhas e `Pause` ao final.
 
 ### Funções Auxiliares Embutidas (Disponíveis para os Perfis `.ps1`)
 Todo script `.ps1` executado pela aba Otimização já tem acesso nativo às seguintes funções:
@@ -87,14 +88,14 @@ Todo script `.ps1` executado pela aba Otimização já tem acesso nativo às seg
 
 ---
 
-## 3. Aba **Interface** (Até 13 ajustes reversíveis em grade 3×5)
-Grade compacta de **3 colunas × 5 linhas** (até **15 itens por página**, com paginação dinâmica preparada para futuras expansões) que filtra automaticamente recursos exclusivos do Windows 11 (`Build >= 22000`) quando executado no Windows 10. Cada card exibe título curto (`ShortName`), status colorido e botão direto, com a **descrição completa no `ToolTip`** ao passar o mouse (além dos botões globais **Reiniciar Explorer** e **Atualizar Status**):
+## 3. Aba **Interface** (Até 15 ajustes reversíveis em grade 3×5)
+Grade compacta de **3 colunas × 5 linhas** (**15 itens** na Página 1 no Windows 11 e **10 itens** no Windows 10, com paginação dinâmica preparada para futuras expansões) que filtra automaticamente recursos exclusivos do Windows 11 (`Build >= 22000`) quando executado no Windows 10. Cada card exibe título curto (`ShortName`), status colorido e botão direto, com a **descrição completa no `ToolTip`** ao passar o mouse (além dos botões globais **Reiniciar Explorer** e **Atualizar Status**):
 
 | ID | Recurso | Compatibilidade | O que faz | Estados |
 | :--- | :--- | :--- | :--- | :--- |
 | `darkmode` | **Modo Escuro (Apps e Sistema)** | Win 10 / 11 | Alterna entre o tema escuro e o tema claro para aplicativos e barra de tarefas. | `Escuro` / `Claro` |
 | `classicmenu` | **Menu de Contexto Clássico (Windows 10)** | Win 11 | Alterna entre o menu completo clássico e o menu moderno reduzido. | `Clássico (Win10)` / `Padrão (Win11)` |
-| `photoviewer` | **Visualizador de Fotos Clássico** | Win 10 / 11 | Habilita o Visualizador de Fotos clássico do Windows na lista 'Abrir com' (via `PhotoViewer.dll`). | `Ativo` / `Padrão` |
+| `photoviewer` | **Visualizador de Fotos Clássico** | Win 10 / 11 | Habilita o Visualizador de Fotos clássico do Windows na lista 'Abrir com' e associações de arquivo (via `PhotoViewer.dll` e `SupportedTypes`). | `Ativo` / `Padrão` |
 | `filextensions` | **Mostrar Extensões de Arquivos** | Win 10 / 11 | Exibe extensões conhecidas (`.exe`, `.pdf`, `.jpg`, `.txt`) no Explorador de Arquivos. | `Visíveis` / `Ocultas` |
 | `endtask` | **Botão 'Finalizar Tarefa' na Barra** | Win 11 | Adiciona 'Finalizar Tarefa' ao clicar com o botão direito em apps na barra de tarefas. | `Ativo` / `Padrão` |
 | `hiddenfiles` | **Mostrar Arquivos e Pastas Ocultas** | Win 10 / 11 | Exibe arquivos e pastas ocultas (como `AppData` e `ProgramData`) no Explorer. | `Visíveis` / `Ocultos` |
@@ -105,24 +106,31 @@ Grade compacta de **3 colunas × 5 linhas** (até **15 itens por página**, com 
 | `hidesearch` | **Ocultar Pesquisa na Barra de Tarefas** | Win 10 / 11 | Oculta a caixa ou ícone de pesquisa na barra de tarefas para liberar espaço. | `Oculta` / `Visível` |
 | `hidetaskview` | **Ocultar Botão 'Visão de Tarefas' na Barra** | Win 10 / 11 | Remove o ícone de múltiplas áreas de trabalho da barra de tarefas. | `Oculto` / `Visível` |
 | `homegallery` | **Remover Início e Galeria do Explorer** *(Win 11)* / **Abrir Explorer em 'Este Computador' (Sem Recentes)** *(Win 10)* | Win 10 / 11 | Oculta Início/Galeria (Win 11) ou arquivos/pastas recentes (Win 10) e abre direto em 'Este Computador'. | `Ativo` / `Padrão` |
+| `hidewidgets` | **Ocultar Widgets / Notícias** | Win 10 / 11 | Oculta o botão de Widgets (Win 11) ou Notícias e Interesses (Win 10) na barra de tarefas. | `Ocultos` / `Visíveis` |
+| `itemcheckboxes` | **Caixas de Seleção no Explorer** | Win 10 / 11 | Exibe ou oculta as caixas de seleção ao passar o mouse sobre arquivos e pastas no Explorer. | `Visíveis` / `Ocultas` |
 
 ---
-## 4. Aba **Sistema** (Layout Híbrido: 10 Atalhos + 6 Cards + Licença — Win 10 / Win 11)
-Painel unificado com `ToolTip` explicativo em todos os botões (mantendo paginação dinâmica preparada para novos cards) e botão **Atualizar Status do Sistema**:
+## 4. Aba **Sistema** (Layout Híbrido em 2 Páginas — 13 Cards — Win 10 / Win 11)
+Painel unificado distribuído em **2 páginas** (`< Anterior` / `Próxima >`) com `ToolTip` explicativo em todos os botões, status em negrito de alto contraste e botão global **Atualizar Status do Sistema**:
 
-### Bloco Superior (`2 × 5`)
-1. **Atalhos Rápidos de Manutenção** (10 botões): **Serviços** (`services.msc`), **Painel de Controle** (`control.exe`), **Dispositivos** (`devmgmt.msc`), **Pasta Temp** (`%TEMP%`), **Editor de Registro** (`regedit.exe`), **Proteção Sist.** (`SystemPropertiesProtection.exe`), **Gerenc. de Disco** (`diskmgmt.msc`), **Agendador Tarefas** (`taskschd.msc`), **Config. do Sistema** (`msconfig.exe`) e **Conexões de Rede** (`ncpa.cpl`).
-
-### Grade de 2 Colunas (6 Cards)
+### Página 1 — Acesso Rápido de Bancada (8 Cards)
+1. **Atalhos Rápidos de Manutenção** (`2 × 5` — 10 botões): **Serviços** (`services.msc`), **Painel de Controle** (`control.exe`), **Dispositivos** (`devmgmt.msc`), **Pasta Temp** (`%TEMP%`), **Editor de Registro** (`regedit.exe`), **Programas** (`appwiz.cpl` — Programas e Recursos), **Gerenc. de Disco** (`diskmgmt.msc`), **Agendador Tarefas** (`taskschd.msc`), **Config. do Sistema** (`msconfig.exe`) e **Conexões de Rede** (`ncpa.cpl`).
 2. **Política do Windows Update**: Exibe o status real do serviço `wuauserv` e permite alternar entre **Padrão (Ativo)**, **Pausar 20a** (pausa oficial até 2046) e **Abrir Update** (`ms-settings:windowsupdate`).
-3. **Plano de Energia**: Detecta o esquema ativo e alterna entre **Equilibrado**, **Alto Desemp.** e **Desemp. Máx.** (Ultimate) via `powercfg` (duplicando automaticamente caso oculto).
-4. **Windows Defender**: Exibe status real de **Tempo Real**, **Tamper Protection** e **CPU Scan (%)** (verde/amarelo, ou `Inativo | CPU Scan: Indisponível` se `WinDefend` estiver parado), com botões **Abrir Defender** (`windowsdefender://threatsettings`) e alternância **Limitar p/ 25% / Alternar p/ 50%**.
-5. **Hibernação e Boot**: Lê o estado atual e alterna **Hibernação** (`powercfg -h on/off`), **FastBoot** (`HiberbootEnabled`) e cria **Ponto de Restauração** manual sem a trava de 24 horas do Windows.
-6. **Controle de Conta (UAC)**: Lê `EnableLUA` e `ConsentPromptBehaviorAdmin` para alternar entre **Ativar (Padrão)** e **Silenciar Avisos** (pós-formatação).
-7. **Manutenção e Reparo**: **Limpar Temp** (`%TEMP%`, `C:\Windows\Temp` e cache do Windows Update), **SFC Scannow** e **DISM Repair** (em nova janela dedicada do PowerShell).
+3. **Windows Defender**: Exibe status real de **Tempo Real**, **Tamper Protection** e **CPU Scan (%)** (verde/âmbar, ou `Inativo | CPU Scan: Indisponível` se `WinDefend` estiver parado), com botões **Abrir Defender** (`windowsdefender://threatsettings`) e alternância **Limitar p/ 25% / Alternar p/ 50%**.
+4. **Ponto de Restauração**: Exibe o nome e a data/hora do último ponto criado no Windows (`Get-ComputerRestorePoint`), com botão **Criar Ponto** (abre o modal temático `Show-CreateRestorePointModal` para definir um nome personalizado sem a trava de 24 horas) e botão **Restaurar / Proteção** (`SystemPropertiesProtection.exe`).
+5. **Boot e Recuperação**: Detecta o modo de firmware (**`UEFI`** ou **`Legacy`**) e o status do **`Secure Boot`** (`Confirm-SecureBootUEFI`), oferecendo botões com confirmação para **Reiniciar p/ BIOS** (`shutdown /r /fw /t 0`) e **Opções Avanç. WinRE** (`shutdown /r /o /t 0`).
+6. **Impressão e Spooler**: Monitora o estado do serviço `Spooler` e a quantidade de arquivos presos na fila (`System32\spool\PRINTERS`), com botões **Ligar / Deslig.**, **Reiniciar** e **Limpar Fila** (para o serviço, limpa documentos travados e religa o Spooler em 1 clique).
+7. **Contas e Usuários Locais**: Exibe o contador **`Contas Ativas`** e separa criação e edição em **2 modais temáticos dedicados**:
+   - **Criar Usuário** (`Show-CreateLocalUserModal`): cria conta local com ou sem senha e define a permissão (*Administrador* ou *Usuário Padrão*).
+   - **Gerenciar Usuários** (`Show-ManageLocalUsersModal`): lista contas locais com perfil, status de ativação e detecção de senha, oferecendo **Alternar Admin / Padrão**, **Ativar / Desativar**, **Alterar / Limpar Senha** e **Excluir** (com proteção automática contra alteração/exclusão da conta logada) e `ToolTips` explicativos.
+8. **Plano de Energia** *(faixa larga no rodapé da Página 1)*: Detecta o esquema ativo e exibe 4 botões lado a lado (**Equilibrado**, **Alto Desempenho**, **Desempenho Máximo** via `powercfg` e **Mais Opções** abrindo `powercfg.cpl`).
 
-### Faixa Inferior
-8. **Chave de Ativação e Licença do Windows**: Consulta `SoftwareLicensingProduct`, `SoftwareLicensingService` (`OA3xOriginalProductKey`) e `DigitalProductId`, exibindo status/canal e as duas chaves em linhas separadas com cópia em 1 clique (**Copiar Chave BIOS (OEM)** e **Copiar Chave do Sistema**).
+### Página 2 — Ferramentas Complementares (5 Cards)
+9. **Limpeza Profunda e Disco**: Exibe o espaço livre e total da unidade do sistema (`C:`) e oferece **Limpeza de Disco** (`cleanmgr.exe`) e **Limpar WinSxS** (`DISM /Online /Cleanup-Image /StartComponentCleanup` em nova janela do PowerShell).
+10. **Manutenção e Reparo**: **Limpar Temp** (`%TEMP%`, `C:\Windows\Temp` e cache do Windows Update), **SFC Scannow** e **DISM Repair** (em nova janela dedicada do PowerShell).
+11. **Controle de Conta (UAC)**: Lê `EnableLUA` e `ConsentPromptBehaviorAdmin` para alternar entre **Ativar (Padrão)** e **Silenciar Avisos** (pós-formatação).
+12. **Hibernação e Boot**: Lê o estado atual e alterna **Hibernação** (`powercfg -h on/off`) e **Inic. Rápida** (`HiberbootEnabled`).
+13. **Chave de Ativação e Licença do Windows** *(faixa larga no rodapé da Página 2)*: Consulta `SoftwareLicensingProduct`, `SoftwareLicensingService` (`OA3xOriginalProductKey`) e `DigitalProductId`, exibindo status/canal e as duas chaves em linhas separadas com cópia em 1 clique (**Copiar Chave BIOS (OEM)** e **Copiar Chave do Sistema**).
 
 ---
 
