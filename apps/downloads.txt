@@ -1,0 +1,69 @@
+# Titulo: Google Chrome (Instalador Offline X64)
+# Categoria: Navegadores
+# Desc: Instalador completo offline do Google Chrome (64 bits). Ideal para bancada sem depender do instalador web.
+# Url: https://www.google.com/intl/pt-BR/chrome/?standalone=1
+---
+# Titulo: Microsoft Edge (Instalador Offline)
+# Categoria: Navegadores
+# Desc: Instalador completo offline do Microsoft Edge. Ideal para bancada sem depender do instalador web.
+# Url: https://www.microsoft.com/en-us/edge/business/download
+---
+# Titulo: Mozilla Firefox (Instalador Offline)
+# Categoria: Navegadores
+# Desc: Pagina oficial de download do Mozilla Firefox em Portugues do Brasil com instaladores offline.
+# Url: https://www.mozilla.org/pt-BR/firefox/all/#product-desktop-release
+---
+# Titulo: Driver Booster (Free)
+# Categoria: Drivers
+# Desc: Atualiza drivers de placa de video, placa-mae, audio, rede, etc.
+# Url: https://www.iobit.com/pt/driver-booster.php
+---
+# Titulo: LibreOffice (Suite Office Gratuita PT-BR)
+# Categoria: Office
+# Desc: Suite de escritorio completa e gratuita (Writer, Calc, Impress) compativel com arquivos do Microsoft Office.
+# Url: https://pt-br.libreoffice.org/baixe-ja/libreoffice-novo/
+---
+# Titulo: Microsoft 365 (Pacote Office)
+# Categoria: Office
+# Desc: Link para download do instalador do Microsoft 365 / Office em Portugues Brasil.
+# Url: https://massgrave.dev/office_c2r_links#portuguese-brazil-pt-br
+---
+# Titulo: Visual C++ Redistributable (All-in-One)
+# Categoria: Runtimes
+# Desc: Pacote completo Microsoft Visual C++ Redistributable 2022/2026 (x86 e x64) para jogos e programas.
+# Url: https://github.com/abbodi1406/vcredist/releases
+---
+# Titulo: WinRAR (Portugues Brasil)
+# Categoria: Utilitarios
+# Desc: Pagina oficial de download do WinRAR em Portugues do Brasil.
+# Url: https://www.win-rar.com/download.html?&L=9
+---
+# Titulo: RustDesk (Acesso Remoto Gratuito)
+# Categoria: Remoto
+# Desc: Alternativa gratuita e de codigo aberto ao AnyDesk para suporte remoto rapido sem limite de sessao.
+# Url: https://github.com/rustdesk/rustdesk/releases/
+---
+# Titulo: AnyDesk (Acesso Remoto)
+# Categoria: Remoto
+# Desc: Utilitario leve para acesso e suporte remoto em maquinas de clientes.
+# Url: https://anydesk.com/pt/downloads/windows
+---
+# Titulo: HWiNFO64 (Monitoramento Profundo)
+# Categoria: Diagnostico
+# Desc: Diagnostico avancado de sensores, tensoes, placa-mae, memoria e GPU (disponivel em versao Portable).
+# Url: https://www.hwinfo.com/download/
+---
+# Titulo: CPU-Z (Identificacao de Hardware)
+# Categoria: Diagnostico
+# Desc: Leve e gratuito, exibe informacoes detalhadas sobre CPU, placa-mae, memoria e placa de video.
+# Url: https://www.cpuid.com/softwares/cpu-z.html
+---
+# Titulo: CrystalDiskInfo (Saude de HD/SSD)
+# Categoria: Diagnostico
+# Desc: Pagina oficial do CrystalDiskInfo para verificacao completa de S.M.A.R.T. e temperatura de discos.
+# Url: https://crystalmark.info/en/software/crystaldiskinfo/
+---
+# Titulo: Revo Uninstaller (Free / Portable)
+# Categoria: Utilitarios
+# Desc: Desinstalador avancado para remover programas e limpar sobras do Registro e pastas.
+# Url: https://www.revouninstaller.com/br/products/revo-uninstaller-free/
