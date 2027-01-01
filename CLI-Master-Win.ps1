@@ -897,6 +897,7 @@ function Get-DownloadsCatalog {
         }
     }
 
+    if ($rawContent) { $rawContent = $rawContent.TrimStart([char]0xFEFF) }
     $items = New-Object System.Collections.ArrayList
     if (-not [string]::IsNullOrWhiteSpace($rawContent)) {
         $blocks = [regex]::Split($rawContent, '(?m)^\s*---\s*$')
@@ -1169,6 +1170,7 @@ function ConvertFrom-ScriptHeader {
         [string]$Content,
         [string]$FileName
     )
+    if ($Content) { $Content = $Content.TrimStart([char]0xFEFF) }
     $head = @($Content -split "`r?`n" | Select-Object -First 15)
     $titleLine = $head | Where-Object { $_ -match '^\s*#\s*T[i\u00ED]tulo\s*:' } | Select-Object -First 1
     $descLine = $head | Where-Object { $_ -match '^\s*#\s*Desc(?:ri[c\u00E7][a\u00E3]o)?\s*:' } | Select-Object -First 1
